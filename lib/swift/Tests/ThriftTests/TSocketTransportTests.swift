@@ -72,17 +72,40 @@ class TSocketTransportTests: XCTestCase {
     close(peer)
     peer = -1
 
-    XCTAssertThrowsError(try transport.readAll(size: 4)) { error in
-      guard let error = error as? TTransportError, case .endOfFile = error.error else {
-        return XCTFail("Expected endOfFile, got \(error)")
-      }
-    }
+    XCTAssertThrowsError(try transport.readAll(size: 4)) { assertCode(of: $0, is: .endOfFile) }
   }
 
   func testReadAndWriteReportSocketErrors() {
     let invalid = TSocketTransport(socketDescriptor: -1)
     XCTAssertThrowsError(try invalid.read(size: 4))
     XCTAssertThrowsError(try invalid.write(data: Data([1, 2, 3])))
+  }
+
+  func testClosesItsDescriptorOnce() throws {
+    let number = transport.socketDescriptor
+    transport.close()
+
+    // The system hands out a number again once it is closed.
+    let other = open("/dev/null", O_RDONLY)
+    XCTAssertEqual(dup2(other, number), number)
+    transport.close()
+    transport = nil
+    XCTAssertNotEqual(fcntl(number, F_GETFD), -1, "closed a descriptor it does not own")
+    close(number)
+    if other != number {
+      close(other)
+    }
+  }
+
+  func testIsNotOpenOnceClosed() throws {
+    XCTAssertTrue(try transport.isOpen())
+    XCTAssertNoThrow(try transport.open())
+
+    transport.close()
+    XCTAssertFalse(try transport.isOpen())
+    XCTAssertThrowsError(try transport.open()) { assertCode(of: $0, is: .notOpen) }
+    XCTAssertThrowsError(try transport.read(size: 1)) { assertCode(of: $0, is: .notOpen) }
+    XCTAssertThrowsError(try transport.write(data: Data([1]))) { assertCode(of: $0, is: .notOpen) }
   }
 
   func testConnectsOverIPv4() throws {
@@ -107,11 +130,18 @@ class TSocketTransportTests: XCTestCase {
   func testConnectThrowsWhenNothingListens() throws {
     let (listener, port) = try listenOnLoopback(AF_INET)
     close(listener)
-    XCTAssertThrowsError(try TSocketTransport(hostname: "127.0.0.1", port: port)) { error in
-      guard let error = error as? TTransportError, case .notOpen = error.error else {
-        return XCTFail("Expected notOpen, got \(error)")
-      }
+    XCTAssertThrowsError(try TSocketTransport(hostname: "127.0.0.1", port: port)) {
+      assertCode(of: $0, is: .notOpen)
     }
+  }
+}
+
+/// Checks that `error` is a TTransportError with `code`.
+func assertCode(of error: Error, is code: TTransportError.ErrorCode,
+                file: StaticString = #filePath, line: UInt = #line) {
+  guard let error = error as? TTransportError,
+        error.error.thriftErrorCode == code.thriftErrorCode else {
+    return XCTFail("Expected \(code), got \(error)", file: file, line: line)
   }
 }
 

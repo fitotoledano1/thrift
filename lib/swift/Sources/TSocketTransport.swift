@@ -127,10 +127,9 @@ extension TCFSocketTransport: StreamDelegate { }
 
 /// TSocketTransport, posix sockets over IPv4 or IPv6, or Unix domain sockets
 public class TSocketTransport : TTransport {
+  /// The socket, or -1 once the transport is closed.
   public var socketDescriptor: Int32
-  
-  
-  
+
   /// Initialize from an already set up socketDescriptor.
   /// Expects socket that's already bound/connected (i.e. from listening)
   ///
@@ -205,6 +204,22 @@ public class TSocketTransport : TTransport {
                socklen_t(MemoryLayout<Int32>.size))
   }
 
+  public func isOpen() throws -> Bool {
+    return socketDescriptor >= 0
+  }
+
+  /// The initializers connect the socket, so there is nothing left to do here.
+  /// A transport that was closed cannot be opened again.
+  public func open() throws {
+    try checkOpen()
+  }
+
+  private func checkOpen() throws {
+    guard socketDescriptor >= 0 else {
+      throw TTransportError(error: .notOpen, message: "The socket is closed")
+    }
+  }
+
   public func readAll(size: Int) throws -> Data {
     var out = Data()
     while out.count < size {
@@ -219,6 +234,7 @@ public class TSocketTransport : TTransport {
   }
 
   public func read(size: Int) throws -> Data {
+    try checkOpen()
     var buff = Array<UInt8>.init(repeating: 0, count: size)
     var readBytes: Int
     var code: Int32
@@ -233,6 +249,7 @@ public class TSocketTransport : TTransport {
   }
 
   public func write(data: Data) throws {
+    try checkOpen()
     var offset = 0
     while offset < data.count {
       let written = data.withUnsafeBytes {
@@ -259,7 +276,14 @@ public class TSocketTransport : TTransport {
   }
   
   public func close() {
-    shutdown(socketDescriptor, Int32(SHUT_RDWR))
-    _ = Sys.close(socketDescriptor)
+    guard socketDescriptor >= 0 else {
+      return
+    }
+    let descriptor = socketDescriptor
+    // Once it is closed, the number may stand for something else: forget it, so
+    // that a second close, for example in deinit, leaves that alone.
+    socketDescriptor = -1
+    shutdown(descriptor, Int32(SHUT_RDWR))
+    _ = Sys.close(descriptor)
   }
 }
