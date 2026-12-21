@@ -225,6 +225,45 @@ class TJSONProtocolTests: XCTestCase {
         }
     }
 
+    func testNonFiniteDoublesAreWrittenAsTheDefinedStrings() throws {
+        // The strings that the protocol defines, as list elements and as map keys.
+        try proto.writeListBegin(elementType: .double, size: 3)
+        for value in [Double.nan, .infinity, -.infinity] {
+            try proto.write(value)
+        }
+        try proto.writeListEnd()
+        XCTAssertEqual(String(data: transport.writeBuffer, encoding: .utf8),
+                       #"["dbl",3,"NaN","Infinity","-Infinity"]"#)
+
+        transport.reset()
+        proto = TJSONProtocol(on: transport)
+        try TMap<Double, Bool>([-.infinity: true]).write(to: proto)
+        XCTAssertEqual(String(data: transport.writeBuffer, encoding: .utf8),
+                       #"["dbl","tf",1,{"-Infinity":1}]"#)
+    }
+
+    func testDoublesRoundTrip() throws {
+        let values: TList<Double> = [0, -0.0, 0.1, -1.5e300, .greatestFiniteMagnitude,
+                                     .leastNonzeroMagnitude, .infinity, -.infinity]
+        try values.write(to: proto)
+        let keys = TMap(Dictionary(uniqueKeysWithValues: values.map { ($0, $0.sign == .minus) }
+                                                               .filter { $0.0 != 0 }))
+        try keys.write(to: proto)
+        try transport.flush()
+        let readValues = try TList<Double>.read(from: proto)
+        XCTAssertEqual(readValues.map { $0.bitPattern }, values.map { $0.bitPattern })
+        XCTAssertEqual(try TMap<Double, Bool>.read(from: proto), keys)
+
+        XCTAssertTrue((try makeProto(#""NaN""#).read() as Double).isNaN)
+    }
+
+    func testMalformedDoublesAreRejected() {
+        for json in ["1e999", "-1e999", "", "-", "1.2.3", "1e", #""1.5""#, #""1e999""#, #""0x1p3""#,
+                     #""nan""#, #""Infinity"#, "nan", "Infinity"] {
+            XCTAssertThrowsError(try makeProto(json).read() as Double, "accepted \(json)")
+        }
+    }
+
     func testBase64WriteRead() {
         let writeText = "!testing base64 read and write ..."
         let writeData = writeText.data(using: .utf8)!

@@ -160,21 +160,10 @@ public class TJSONProtocol: TProtocol {
      */
     func writeJsonDouble(num: Double) throws {
         try context.writeConditionalDelimiter()
-        let str = String(num)
-        var special = false
-
-        switch(str[0]) {
-        case "N", "I":
-            // Nan or Infinity
-            special = true
-        case "-":
-            if (str[1] == "I") {
-                // -Infinity
-                special = true
-            }
-        default:
-            special = false
-        }
+        // Swift's own strings for NaN and Infinity are not the ones that the protocol defines.
+        let special = !num.isFinite
+        let str = num.isNaN ? "NaN"
+                            : num.isInfinite ? (num < 0 ? "-Infinity" : "Infinity") : String(num)
 
         let escapeNum = try context.escapeNumbers()
         let escapeNumOrSpecial = special || escapeNum
@@ -382,29 +371,31 @@ public class TJSONProtocol: TProtocol {
         try context.readConditionalDelimiter()
 
         let escapeNum = try context.escapeNumbers()
+        let str: String
         if (try reader.peek() == TJSONProtocolConstants.Quote[0]) {
-            let arr: [UInt8] = try readJsonString(skipContext: true)
-            if let str: String = String(data: Data(arr), encoding: .utf8),
-               let dub = Double(str) {
-                if (!escapeNum && !dub.isNaN && !dub.isInfinite) {
-                    throw TProtocolError(error: .invalidData, message: "Numeric data unexpectedly quoted")
-                }
-                return dub
-            } else {
-                throw TProtocolError(error: .invalidData, message: "Numeric data conversion to double failed")
+            str = String(decoding: try readJsonString(skipContext: true), as: UTF8.self)
+            switch (str) {
+            case "NaN": return .nan
+            case "Infinity": return .infinity
+            case "-Infinity": return -.infinity
+            default: break
             }
-        }
-
-        if (escapeNum) {
-            try readJsonSyntaxChar(bytes: TJSONProtocolConstants.Quote)
-        }
-
-        let str: String = try readJsonNumericChars()
-        if let dub = Double(str) {
-            return dub
+            if (!escapeNum) {
+                throw TProtocolError(error: .invalidData,
+                                     message: "Numeric data unexpectedly quoted")
+            }
         } else {
+            if (escapeNum) {
+                try readJsonSyntaxChar(bytes: TJSONProtocolConstants.Quote)
+            }
+            str = try readJsonNumericChars()
+        }
+
+        // Double turns a number that is out of its range into an infinity.
+        guard let dub = Double(str), dub.isFinite else {
             throw TProtocolError(error: .invalidData, message: "Numeric data conversion to double failed")
         }
+        return dub
     }
 
     /**
