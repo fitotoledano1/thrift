@@ -22,7 +22,20 @@
  * run-Swift-Codegen-Tests.sh generates and compiles this file as well.
  */
 
+include "CodegenTestBase.thrift"
+
 service OnewayService {
   oneway void notify(1: string text),
   i32 notifications()
+}
+
+service MiddleService extends CodegenTestBase.BaseService {
+  string middle(1: string text)
+}
+
+service ExtendedService extends MiddleService {
+  i32 own()
+}
+
+service NothingAddedService extends ExtendedService {
 }

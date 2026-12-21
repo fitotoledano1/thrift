@@ -184,6 +184,7 @@ public:
   string swift_imports();
   string swift_thrift_imports();
   string type_name(t_type* ttype, bool is_optional=false, bool is_forced=false);
+  string qualified_name(const t_type* ttype, const string& name);
   string base_type_name(t_base_type* tbase);
   string declare_property(t_field* tfield, bool is_private);
   string function_signature(t_function* tfunction);
@@ -268,6 +269,12 @@ private:
     }
     return false;
   }
+
+  /**
+   * The processor of a service that extends another one uses the handlers of the
+   * other processor. With namespaced, that can be one of another module.
+   */
+  string handlers_visibility() { return namespaced_ && !gen_cocoa_ ? "public " : ""; }
 
   /**
    * Name of the local variable that holds a field while a struct is being read.
@@ -1856,8 +1863,9 @@ void t_swift_generator::generate_swift_service_server(ostream& out, t_service* t
 
     block_open(out);
     out << '\n';
-    out << indent() << "typealias ProcessorHandlerDictionary = "
-        << "[String: (Int32, TProtocol, TProtocol, " << tservice->get_name() << ") throws -> Void]" << '\n'
+    out << indent() << handlers_visibility()
+        << "typealias ProcessorHandlerDictionary = " << "[String: (Int32, TProtocol, TProtocol, "
+        << tservice->get_name() << ") throws -> Void]" << '\n'
         << '\n'
         << indent() << "public var service: " << tservice->get_name() << '\n'
         << '\n'
@@ -2454,11 +2462,23 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
   indent(out) << "extension " << name << " : TProcessor";
   block_open(out);
   out << '\n';
-  indent(out) << "static let processorHandlers" << (gen_cocoa_ ? " " : "") << ": ProcessorHandlerDictionary =";
+  indent(out) << handlers_visibility() << "static let processorHandlers" << (gen_cocoa_ ? " " : "")
+              << ": ProcessorHandlerDictionary =";
   block_open(out);
 
   out << '\n';
   out << indent() << "var processorHandlers = ProcessorHandlerDictionary()" << '\n' << '\n';
+
+  t_service* parent = tservice->get_extends();
+  if (parent != nullptr && !gen_cocoa_) {
+    // The functions of the extended services
+    indent(out) << "for (name, handler) in " << qualified_name(parent, parent->get_name())
+                << "Processor.processorHandlers";
+    block_open(out);
+    indent(out) << "processorHandlers[name] = { try handler($0, $1, $2, $3) }" << '\n';
+    block_close(out);
+    out << '\n';
+  }
 
   // generate method map for routing incoming calls
   vector<t_function*> functions = tservice->get_functions();
@@ -2630,6 +2650,18 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
 }
 
 /**
+ * The name of a declaration generated for ttype, with its module if that is
+ * another one.
+ */
+string t_swift_generator::qualified_name(const t_type* ttype, const string& name) {
+  const t_program* program = ttype->get_program();
+  if (namespaced_ && program != program_) {
+    return get_real_swift_module(program) + "." + name;
+  }
+  return name;
+}
+
+/**
  * Returns an Swift name
  *
  * @param ttype The type
@@ -2652,11 +2684,7 @@ string t_swift_generator::type_name(t_type* ttype, bool is_optional, bool is_for
     result += "TList<" + type_name(list->get_elem_type()) + ">";
   }
   else {
-    t_program* program = ttype->get_program();
-    if (namespaced_ && program != program_) {
-      result += get_real_swift_module(program) + ".";
-    }
-    result += ttype->get_name();
+    result += qualified_name(ttype, ttype->get_name());
   }
 
   if (is_optional) {

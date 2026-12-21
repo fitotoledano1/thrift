@@ -39,6 +39,29 @@ private final class OnewayHandler: OnewayService {
   }
 }
 
+private final class ExtendedHandler: NothingAddedService {
+  var texts: [String] = []
+
+  func inherited(number: Int32) throws -> Int32 {
+    if number < 0 {
+      throw BaseError(reason: "negative")
+    }
+    return number + 1
+  }
+
+  func inheritedOneway(text: String) throws {
+    texts.append(text)
+  }
+
+  func middle(text: String) throws -> String {
+    return text.uppercased()
+  }
+
+  func own() throws -> Int32 {
+    return Int32(texts.count)
+  }
+}
+
 final class ProcessorTests: XCTestCase {
   func testOnewayFunctionCallsTheHandlerAndWritesNoReply() throws {
     let handler = OnewayHandler()
@@ -61,5 +84,28 @@ final class ProcessorTests: XCTestCase {
 
     XCTAssertEqual(transport.lastReply, Data())
     XCTAssertEqual(try client.notifications(), 1)
+  }
+  func testProcessorCallsTheFunctionsOfExtendedServices() throws {
+    let handler = ExtendedHandler()
+    let transport = ProcessorTransport(processor: ExtendedServiceProcessor(service: handler))
+    let client = ExtendedServiceClient(inoutProtocol: TBinaryProtocol(on: transport))
+
+    XCTAssertEqual(try client.inherited(number: 1), 2)
+    XCTAssertThrowsError(try client.inherited(number: -1)) { error in
+      XCTAssertEqual(error as? BaseError, BaseError(reason: "negative"))
+    }
+    try client.inheritedOneway(text: "hello")
+    XCTAssertEqual(handler.texts, ["hello"])
+    XCTAssertEqual(try client.middle(text: "abc"), "ABC")
+    XCTAssertEqual(try client.own(), 1)
+  }
+
+  func testProcessorOfAServiceThatAddsNoFunctions() throws {
+    let processor = NothingAddedServiceProcessor(service: ExtendedHandler())
+    let transport = ProcessorTransport(processor: processor)
+    let client = NothingAddedServiceClient(inoutProtocol: TBinaryProtocol(on: transport))
+
+    XCTAssertEqual(try client.inherited(number: 1), 2)
+    XCTAssertEqual(try client.own(), 0)
   }
 }
