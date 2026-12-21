@@ -376,7 +376,8 @@ public class TJSONProtocol: TProtocol {
     func readJsonInteger<T: FixedWidthInteger>(as type: T.Type) throws -> T {
         let value = try readJsonInteger()
         guard let result = T(exactly: value) else {
-            throw TProtocolError(error: .invalidData, message: "Value out of range for \(T.self): \(value)")
+            throw TProtocolError(error: .invalidData,
+                                 message: "Value out of range for \(T.self): \(value)")
         }
         return result
     }

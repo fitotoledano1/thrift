@@ -67,8 +67,9 @@ done
   echo '  name: "SwiftCodegenTests",'
   echo "  dependencies: [.package(path: \"$root/lib/swift\")],"
   echo '  targets: ['
+  thrift='.product(name: "Thrift", package: "swift")'
   for target in "${targets[@]}"; do
-    echo "    .target(name: \"$target\", dependencies: [.product(name: \"Thrift\", package: \"swift\")]),"
+    echo "    .target(name: \"$target\", dependencies: [$thrift]),"
   done
   echo '  ]'
   echo ')'

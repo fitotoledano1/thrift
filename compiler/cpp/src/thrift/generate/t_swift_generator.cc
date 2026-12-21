@@ -274,9 +274,7 @@ private:
    * type ("1: delegate delegate"), the struct itself, a Swift type such as Bool,
    * or the "proto" parameter.
    */
-  string reader_local_name(t_field* tfield) {
-    return "__" + tfield->get_name();
-  }
+  string reader_local_name(t_field* tfield) { return "__" + tfield->get_name(); }
 
   /**
    * Inside a struct's own extension its members shadow types of the same name:
@@ -287,7 +285,8 @@ private:
   bool type_shadowed_by_member(const string& type_expr, t_struct* tstruct) {
     std::set<string> members;
     const vector<t_field*>& fields = tstruct->get_members();
-    for (vector<t_field*>::const_iterator f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
+    for (vector<t_field*>::const_iterator f_iter = fields.begin(); f_iter != fields.end();
+         ++f_iter) {
       members.insert((*f_iter)->get_name());
     }
     string ident;
@@ -468,7 +467,6 @@ void t_swift_generator::generate_typedef(t_typedef* ttypedef) {
           << " = " << type_name(ttypedef->get_type()) << '\n';
   f_decl_ << '\n';
 }
-
 
 /**
  * Generates code for an enumerated type. In Swift, this is
@@ -744,8 +742,8 @@ void t_swift_generator::generate_swift_struct(ostream& out,
     // special, unions
     // A union is a Swift enum, a value type: one that contains itself, directly
     // or through other unions, needs "indirect" to have a finite size.
-    out << indent() << "public " << (union_is_recursive(tstruct) ? "indirect " : "")
-        << "enum " << tstruct->get_name();
+    out << indent() << "public " << (union_is_recursive(tstruct) ? "indirect " : "") << "enum "
+        << tstruct->get_name();
     block_open(out);
     for (m_iter = members.begin(); m_iter != members.end(); ++m_iter) {
       out << '\n';
@@ -1158,10 +1156,11 @@ void t_swift_generator::generate_swift_union_reader(ostream& out, t_struct* tstr
     // name them implicitly then, from the type of "ret" and of the payload.
     string payload_type = type_name((*f_iter)->get_type(), false, false);
     indent(out) << padding << "ret = "
-        << (type_shadowed_by_member(tstruct->get_name(), tstruct) ? "" : tstruct->get_name())
-        << "." << (*f_iter)->get_name() << "(val: " << "try "
-        << (type_shadowed_by_member(payload_type, tstruct) ? "" : payload_type)
-        << ".read(from: proto))" << '\n';
+                << (type_shadowed_by_member(tstruct->get_name(), tstruct) ? ""
+                                                                          : tstruct->get_name())
+                << "." << (*f_iter)->get_name() << "(val: " << "try "
+                << (type_shadowed_by_member(payload_type, tstruct) ? "" : payload_type)
+                << ".read(from: proto))" << '\n';
   }
 
   indent(out) << "case let (_, unknownType):  try proto.skip(type: unknownType)" << '\n';
@@ -1304,7 +1303,8 @@ void t_swift_generator::generate_swift_struct_reader(ostream& out,
     out << '\n';
 
     indent(out) << "return "
-                << (type_shadowed_by_member(tstruct->get_name(), tstruct) ? "Self" : tstruct->get_name())
+                << (type_shadowed_by_member(tstruct->get_name(), tstruct) ? "Self"
+                                                                          : tstruct->get_name())
                 << "(";
     for (f_iter = fields.begin(); f_iter != fields.end();) {
       out << (*f_iter)->get_name() << ": " << reader_local_name(*f_iter);
@@ -2774,7 +2774,8 @@ void t_swift_generator::render_const_value(ostream& out,
       } else if (optional) {
         out << "nil";
       } else if (tfield->get_req() == t_field::T_REQUIRED) {
-        throw "constant error: required field " + type->get_name() + "." + tfield->get_name() + " has no value";
+        throw "constant error: required field " + type->get_name() + "." + tfield->get_name()
+            + " has no value";
       } else {
         // A field with default requiredness that the constant leaves out holds
         // the default value of its type, as in the other languages.
@@ -2868,7 +2869,8 @@ void t_swift_generator::render_const_value(ostream& out,
 bool t_swift_generator::union_is_recursive(t_struct* tunion) {
   std::set<t_struct*> visited;
   const vector<t_field*>& members = tunion->get_members();
-  for (vector<t_field*>::const_iterator m_iter = members.begin(); m_iter != members.end(); ++m_iter) {
+  for (vector<t_field*>::const_iterator m_iter = members.begin(); m_iter != members.end();
+       ++m_iter) {
     if (union_reaches((*m_iter)->get_type(), tunion, visited)) {
       return true;
     }
@@ -2876,7 +2878,9 @@ bool t_swift_generator::union_is_recursive(t_struct* tunion) {
   return false;
 }
 
-bool t_swift_generator::union_reaches(t_type* ttype, t_struct* target, std::set<t_struct*>& visited) {
+bool t_swift_generator::union_reaches(t_type* ttype,
+                                      t_struct* target,
+                                      std::set<t_struct*>& visited) {
   t_type* type = get_true_type(ttype);
   if (!type->is_struct()) {
     return false;
@@ -2892,7 +2896,8 @@ bool t_swift_generator::union_reaches(t_type* ttype, t_struct* target, std::set<
     return false;
   }
   const vector<t_field*>& members = tstruct->get_members();
-  for (vector<t_field*>::const_iterator m_iter = members.begin(); m_iter != members.end(); ++m_iter) {
+  for (vector<t_field*>::const_iterator m_iter = members.begin(); m_iter != members.end();
+       ++m_iter) {
     if (union_reaches((*m_iter)->get_type(), target, visited)) {
       return true;
     }
@@ -2904,7 +2909,9 @@ bool t_swift_generator::union_reaches(t_type* ttype, t_struct* target, std::set<
  * Renders the default value of a type: what a field with default requiredness
  * holds when a constant leaves it out.
  */
-void t_swift_generator::render_default_value(ostream& out, t_type* ttype, std::set<t_struct*>& in_progress) {
+void t_swift_generator::render_default_value(ostream& out,
+                                             t_type* ttype,
+                                             std::set<t_struct*>& in_progress) {
   // Uses always have a contextual type (an initializer argument, or the right
   // side of ?? in a reader), so the value names no type: inside a struct's
   // extension a member may shadow a type of the same name.
@@ -2943,15 +2950,18 @@ void t_swift_generator::render_default_value(ostream& out, t_type* ttype, std::s
   } else if (type->is_struct() || type->is_xception()) {
     t_struct* tstruct = (t_struct*)type;
     if (tstruct->is_union()) {
-      throw "constant error: union " + tstruct->get_name() + " has no default value; give the field a value";
+      throw "constant error: union " + tstruct->get_name()
+          + " has no default value; give the field a value";
     }
     if (!in_progress.insert(tstruct).second) {
-      throw "constant error: " + tstruct->get_name() + " needs a value for itself; give the field a value";
+      throw "constant error: " + tstruct->get_name()
+          + " needs a value for itself; give the field a value";
     }
     out << ".init(";
     bool first = true;
     const vector<t_field*>& fields = tstruct->get_members();
-    for (vector<t_field*>::const_iterator f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
+    for (vector<t_field*>::const_iterator f_iter = fields.begin(); f_iter != fields.end();
+         ++f_iter) {
       if (field_is_optional(*f_iter)) {
         continue;
       }
@@ -3430,15 +3440,18 @@ std::string t_swift_generator::display_name() const {
   return "Swift 3.0";
 }
 
-
 THRIFT_REGISTER_GENERATOR(
     swift,
     "Swift",
     "    log_unexpected:  Log every time an unexpected field ID or type is encountered.\n"
     "    debug_descriptions:\n"
-    "                     Allow use of debugDescription so the app can add description via a cateogory/extension\n"
+    "                     Allow use of debugDescription so the app can add description via a "
+    "cateogory/extension\n"
     "    async_clients:   Generate clients which invoke asynchronously via block syntax.\n"
-    "    namespaced:      Generate source in Module scoped output directories for Swift Namespacing.\n"
+    "    namespaced:      Generate source in Module scoped output directories for Swift "
+    "Namespacing.\n"
     "    cocoa:           Generate Swift 2.x code compatible with the Thrift/Cocoa library\n"
-    "    promise_kit:     Generate clients which invoke asynchronously via promises (only use with cocoa flag)\n"
-    "    safe_enums:      Generate enum types with an unknown case to handle unspecified values rather than throw a serialization error\n")
+    "    promise_kit:     Generate clients which invoke asynchronously via promises (only use with "
+    "cocoa flag)\n"
+    "    safe_enums:      Generate enum types with an unknown case to handle unspecified values "
+    "rather than throw a serialization error\n")
