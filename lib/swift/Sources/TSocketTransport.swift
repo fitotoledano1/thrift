@@ -51,9 +51,22 @@ private struct Sys {
   }
   #else
   static let read = Darwin.read
-  static let write = Darwin.write
   static let close = Darwin.close
   static let connect = Darwin.connect
+
+  /// Darwin.write without the SIGPIPE, like the Linux version. The option is set
+  /// for each write because the descriptor can come from anywhere, for example
+  /// from a FileHandle. A file or a pipe does not have it.
+  static func write(_ descriptor: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
+    var on: Int32 = 1
+    let size = socklen_t(MemoryLayout<Int32>.size)
+    if setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, size) != 0 && errno == EINVAL {
+      // The connection is closed in both directions, and the option refused.
+      errno = EPIPE
+      return -1
+    }
+    return Darwin.write(descriptor, bytes, count)
+  }
   #endif
 }
 

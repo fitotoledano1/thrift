@@ -76,7 +76,6 @@ public class UnixSocket {
 #else
     fd = Sys.socket(AF_UNIX, SOCK_STREAM, 0);
 #endif
-
   }
   public func connect() -> Int32 {
     let socketAddressCasted = withUnsafePointer(to: &socketAddress) {
