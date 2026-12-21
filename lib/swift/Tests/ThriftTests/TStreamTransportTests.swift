@@ -50,7 +50,13 @@ class TStreamTransportTests: XCTestCase {
     let writer = self.writer!
     let written = expectation(description: "written")
     DispatchQueue.global().async {
-      XCTAssertNoThrow(try writer.write(data: message))
+      // A do-catch keeps this closure non-throwing; a try inside
+      // XCTAssertNoThrow would not.
+      do {
+        try writer.write(data: message)
+      } catch {
+        XCTFail("write(data:) threw \(error)")
+      }
       written.fulfill()
     }
 
