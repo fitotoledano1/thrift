@@ -47,9 +47,12 @@ private struct Sys {
 
 
 public class UnixSocket {
+  /// The socket, or -1 if it could not be created. errno has the reason then.
   public var fd: Int32
   private var socketAddress: sockaddr_un
 
+  /// Creates a socket for `path`, which must fit into a socket address: that has
+  /// room for 107 bytes on Linux and for 103 on Apple platforms.
   public init(path: String) {
     socketAddress = sockaddr_un()
     socketAddress.sun_family = sa_family_t(AF_UNIX)
@@ -57,7 +60,9 @@ public class UnixSocket {
     let lengthOfPath = path.withCString { Int(strlen($0)) }
 
     guard lengthOfPath < MemoryLayout.size(ofValue: socketAddress.sun_path) else {
-      fatalError()
+      fd = -1
+      errno = ENAMETOOLONG
+      return
     }
 
     _ = withUnsafeMutablePointer(to: &socketAddress.sun_path.0) { ptr in

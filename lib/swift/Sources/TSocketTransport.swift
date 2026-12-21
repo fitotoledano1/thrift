@@ -152,6 +152,9 @@ public class TSocketTransport : TTransport {
   /// Connects to the first address of `hostname` that accepts the
   /// connection, over IPv6 or IPv4.
   public convenience init(hostname: String, port: Int) throws {
+    guard port >= 0 && port <= 65535 else {
+      throw TTransportError(error: .notOpen, message: "Invalid port: \(port)")
+    }
     var hints = addrinfo()
     hints.ai_family = AF_UNSPEC
     #if os(Linux)
@@ -194,9 +197,13 @@ public class TSocketTransport : TTransport {
 
   public convenience init(path: String) throws {
     let socket = UnixSocket(path: path)
-    let errno = socket.connect()
-    guard errno == 0 else {
-      throw TTransportError(error: .notOpen, message: "Error binding to socket at path: \(path). Errno: \(errno)")
+    guard socket.fd >= 0 && socket.connect() == 0 else {
+      let reason = String(cString: strerror(errno))
+      if socket.fd >= 0 {
+        _ = Sys.close(socket.fd)
+      }
+      throw TTransportError(error: .notOpen,
+                            message: "Error connecting to socket at path: \(path) (\(reason))")
     }
     self.init(socketDescriptor: socket.fd)
   }

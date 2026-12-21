@@ -155,6 +155,32 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertTrue(sendsWithoutDelay(transport.socketDescriptor))
   }
 
+  func testConnectRejectsAPortOutOfRange() throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    defer { close(listener) }
+    for port in [port + 65536, port - 65536, 65536, -1, Int.max] {
+      XCTAssertThrowsError(try TSocketTransport(hostname: "127.0.0.1", port: port), "\(port)") {
+        assertCode(of: $0, is: .notOpen)
+      }
+    }
+  }
+
+  func testConnectRejectsAPathThatIsTooLong() {
+    let path = "/tmp/" + String(repeating: "a", count: 200)
+    XCTAssertThrowsError(try TSocketTransport(path: path)) { assertCode(of: $0, is: .notOpen) }
+  }
+
+  func testFailedConnectToAPathGivesTheReasonAndClosesTheSocket() {
+    let descriptor = lowestFreeDescriptor()
+    for _ in 0..<10 {
+      XCTAssertThrowsError(try TSocketTransport(path: "/tmp/thrift-no-such-socket-\(getpid())")) {
+        assertCode(of: $0, is: .notOpen)
+        XCTAssertTrue("\($0)".contains(String(cString: strerror(ENOENT))), "\($0)")
+      }
+    }
+    XCTAssertLessThan(lowestFreeDescriptor(), descriptor + 10)
+  }
+
   func testConnectThrowsWhenNothingListens() throws {
     let (listener, port) = try listenOnLoopback(AF_INET)
     close(listener)
@@ -178,6 +204,13 @@ func sendsWithoutDelay(_ descriptor: Int32) -> Bool {
   var on: Int32 = 0
   var length = socklen_t(MemoryLayout<Int32>.size)
   return getsockopt(descriptor, Int32(IPPROTO_TCP), TCP_NODELAY, &on, &length) == 0 && on != 0
+}
+
+/// The number that the next descriptor will get. It grows when descriptors leak.
+func lowestFreeDescriptor() -> Int32 {
+  let descriptor = open("/dev/null", O_RDONLY)
+  close(descriptor)
+  return descriptor
 }
 
 /// The most memory that the process has used so far, in bytes.
