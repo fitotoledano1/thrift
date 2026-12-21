@@ -610,7 +610,8 @@ public class TJSONProtocol: TProtocol {
         guard let id = String(bytes: buf, encoding: .utf8) else {
             throw TProtocolError(error: .invalidData, message: "Cannot convert bytes to string")
         }
-        guard let uuid =  UUID(uuidString: id) else {
+        // Foundation can take a sign, a space or "0x" for a digit: compare with what it has read.
+        guard let uuid = UUID(uuidString: id), uuid.uuidString == id.uppercased() else {
             throw TProtocolError(error: .invalidData, message: "Cannot convert string to uuid")
         }
         return uuid
@@ -773,8 +774,7 @@ public class TJSONProtocol: TProtocol {
         case .stop, .void: return 0
         case .bool, .i8, .i16, .i32, .i64, .double: return 1
         case .string, .struct, .map, .set, .list: return 2 // empty object
-        default:
-            throw TProtocolError(error: .invalidData, message: "Invalid TType")
+        case .uuid: return 36
         }
     }
 
@@ -971,6 +971,7 @@ public struct TJSONProtocolConstants {
         public static let NameMap: [UInt8] = "map".asciiBytes()
         public static let NameList: [UInt8] = "lst".asciiBytes()
         public static let NameSet: [UInt8] = "set".asciiBytes()
+        public static let NameUuid: [UInt8] = "uid".asciiBytes()
     }
 
     // MARK: private fields helpers
@@ -1088,6 +1089,8 @@ extension TType {
                 } else if (name[1] == "e".asciiBytes()[0]) {
                     result = TType.set
                 }
+            case "u".asciiBytes()[0]:
+                result = TType.uuid
             default:
                 result = TType.stop
             }
@@ -1125,6 +1128,8 @@ extension TType {
             return TJSONProtocolConstants.TypeNames.NameSet
         case .list:
             return TJSONProtocolConstants.TypeNames.NameList
+        case .uuid:
+            return TJSONProtocolConstants.TypeNames.NameUuid
         default:
             throw TProtocolError(error: .invalidData, message: "TypeId: \(typeId) does not have mapping Name")
         }

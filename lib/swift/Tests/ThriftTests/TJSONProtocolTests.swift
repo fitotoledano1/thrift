@@ -264,6 +264,45 @@ class TJSONProtocolTests: XCTestCase {
         }
     }
 
+    func testUuidFieldsAndContainers() throws {
+        // The type name of a uuid is "uid", as in the other languages.
+        let id = UUID(uuidString: "00112233-4455-6677-8899-AABBCCDDEEFF")!
+        let ids: TList<UUID> = [id]
+        try proto.writeStructBegin(name: "S")
+        try proto.writeFieldValue(id, name: "id", type: .uuid, id: 1)
+        try proto.writeFieldValue(ids, name: "ids", type: .list, id: 2)
+        try proto.writeFieldStop()
+        try proto.writeStructEnd()
+        let text = "00112233-4455-6677-8899-aabbccddeeff"
+        XCTAssertEqual(String(data: transport.writeBuffer, encoding: .utf8),
+                       #"{"1":{"uid":"\#(text)"},"2":{"lst":["uid",1,"\#(text)"]}}"#)
+
+        try transport.flush()
+        _ = try proto.readStructBegin()
+        var (_, fieldType, fieldID) = try proto.readFieldBegin()
+        XCTAssertEqual(fieldType, .uuid)
+        XCTAssertEqual(fieldID, 1)
+        XCTAssertEqual(try proto.read() as UUID, id)
+        try proto.readFieldEnd()
+        (_, fieldType, fieldID) = try proto.readFieldBegin()
+        XCTAssertEqual(fieldType, .list)
+        XCTAssertEqual(fieldID, 2)
+        XCTAssertEqual(try TList<UUID>.read(from: proto), ids)
+        try proto.readFieldEnd()
+        XCTAssertEqual(try proto.readFieldBegin().1, .stop)
+        try proto.readStructEnd()
+    }
+
+    func testMalformedUuidsAreRejected() throws {
+        let digits = "112233-4455-6677-8899-AABBCCDDEEFF"
+        XCTAssertNoThrow(try makeProto("\"00\(digits)\"").read() as UUID)
+        for start in ["0x", "+0", "-0", " 0", "0", "000", "g0", ""] {
+            XCTAssertThrowsError(try makeProto("\"\(start)\(digits)\"").read() as UUID,
+                                 "accepted \(start)\(digits)")
+        }
+        XCTAssertThrowsError(try makeProto(#""00112233445566778899AABBCCDDEEFF""#).read() as UUID)
+    }
+
     func testBase64WriteRead() {
         let writeText = "!testing base64 read and write ..."
         let writeData = writeText.data(using: .utf8)!
