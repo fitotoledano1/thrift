@@ -78,6 +78,17 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertThrowsError(try transport.readAll(size: 4)) { assertCode(of: $0, is: .endOfFile) }
   }
 
+  func testReadUsesMemoryOnlyForWhatArrives() throws {
+    XCTAssertEqual(write(peer, [1, 2, 3] as [UInt8], 3), 3)
+    let before = peakMemory()
+    XCTAssertEqual(try transport.read(size: Int(Int32.max)), Data([1, 2, 3]))
+    XCTAssertLessThan(peakMemory() - before, 100 << 20)
+  }
+
+  func testReadRejectsANegativeSize() {
+    XCTAssertThrowsError(try transport.read(size: -1)) { assertCode(of: $0, is: .negativeSize) }
+  }
+
   func testReadAndWriteReportSocketErrors() {
     let invalid = TSocketTransport(socketDescriptor: -1)
     XCTAssertThrowsError(try invalid.read(size: 4))
@@ -167,6 +178,18 @@ func sendsWithoutDelay(_ descriptor: Int32) -> Bool {
   var on: Int32 = 0
   var length = socklen_t(MemoryLayout<Int32>.size)
   return getsockopt(descriptor, Int32(IPPROTO_TCP), TCP_NODELAY, &on, &length) == 0 && on != 0
+}
+
+/// The most memory that the process has used so far, in bytes.
+func peakMemory() -> Int {
+  var usage = rusage()
+  #if os(Linux)
+  getrusage(RUSAGE_SELF.rawValue, &usage)
+  return usage.ru_maxrss << 10
+  #else
+  getrusage(RUSAGE_SELF, &usage)
+  return usage.ru_maxrss
+  #endif
 }
 
 /// Listens on the loopback address of `family` and returns the socket and

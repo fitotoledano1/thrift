@@ -132,6 +132,11 @@ extension TCFSocketTransport: StreamDelegate { }
 
 /// TSocketTransport, posix sockets over IPv4 or IPv6, or Unix domain sockets
 public class TSocketTransport : TTransport {
+  /// The most bytes that a read asks the system for at once. A caller that needs
+  /// more reads on, so the size that a peer declares for a value takes no memory
+  /// before the data arrives.
+  static let maxReadSize = 16384
+
   /// The socket, or -1 once the transport is closed.
   public var socketDescriptor: Int32
 
@@ -238,13 +243,18 @@ public class TSocketTransport : TTransport {
     return out
   }
 
+  /// Waits for data and returns what has arrived, at most `size` bytes. Returns
+  /// no data once the peer has closed the connection.
   public func read(size: Int) throws -> Data {
     try checkOpen()
-    var buff = Array<UInt8>.init(repeating: 0, count: size)
+    guard size >= 0 else {
+      throw TTransportError(error: .negativeSize, message: "Cannot read \(size) bytes")
+    }
+    var buff = Array<UInt8>.init(repeating: 0, count: min(size, TSocketTransport.maxReadSize))
     var readBytes: Int
     var code: Int32
     repeat {
-      readBytes = Sys.read(socketDescriptor, &buff, size)
+      readBytes = Sys.read(socketDescriptor, &buff, buff.count)
       code = errno
     } while readBytes < 0 && code == EINTR
     guard readBytes >= 0 else {
