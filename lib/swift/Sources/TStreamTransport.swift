@@ -71,7 +71,7 @@ fileprivate extension RunLoopMode {
         if bytesRead <= 0 {
           throw TTransportError(error: .notOpen)
         }
-        read.append(Data(buffer))
+        read.append(contentsOf: buffer[0..<bytesRead])
       }
       return read
     }
@@ -91,8 +91,8 @@ fileprivate extension RunLoopMode {
         if bytesRead <= 0 {
           break
         }
-        
-        read.append(Data(buffer))
+
+        read.append(contentsOf: buffer[0..<bytesRead])
       }
       return read
     }
@@ -102,14 +102,18 @@ fileprivate extension RunLoopMode {
         throw TTransportError(error: .unknown)
       }
       
-      var bytesWritten = 0
-      while bytesWritten < data.count {
-        bytesWritten = data.withUnsafeBytes { output.write($0.bindMemory(to: UInt8.self).baseAddress!, maxLength: data.count) }
+      var offset = 0
+      while offset < data.count {
+        let bytesWritten = data.withUnsafeBytes {
+          output.write($0.bindMemory(to: UInt8.self).baseAddress! + offset,
+                       maxLength: data.count - offset)
+        }
         if bytesWritten == -1 {
           throw TTransportError(error: .notOpen)
         } else if bytesWritten == 0 {
           throw TTransportError(error: .endOfFile)
         }
+        offset += bytesWritten
       }
     }
     

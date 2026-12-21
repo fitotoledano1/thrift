@@ -190,28 +190,50 @@ public class TSocketTransport : TTransport {
   public func readAll(size: Int) throws -> Data {
     var out = Data()
     while out.count < size {
-      out.append(try self.read(size: size))
+      // A read can return less than asked for: ask only for what is missing.
+      let chunk = try self.read(size: size - out.count)
+      if chunk.isEmpty {
+        throw TTransportError(error: .endOfFile)
+      }
+      out.append(chunk)
     }
     return out
   }
-  
+
   public func read(size: Int) throws -> Data {
     var buff = Array<UInt8>.init(repeating: 0, count: size)
-    let readBytes = Sys.read(socketDescriptor, &buff, size)
-    
+    var readBytes: Int
+    var code: Int32
+    repeat {
+      readBytes = Sys.read(socketDescriptor, &buff, size)
+      code = errno
+    } while readBytes < 0 && code == EINTR
+    guard readBytes >= 0 else {
+      throw TSocketTransport.socketError("read", code)
+    }
     return Data(buff[0..<readBytes])
   }
-  
-  public func write(data: Data) {
-    var bytesToWrite = data.count
-    var writeBuffer = data
-    while bytesToWrite > 0 {
-      let written = writeBuffer.withUnsafeBytes {
-        Sys.write(socketDescriptor, $0.baseAddress!, writeBuffer.count)
+
+  public func write(data: Data) throws {
+    var offset = 0
+    while offset < data.count {
+      let written = data.withUnsafeBytes {
+        Sys.write(socketDescriptor, $0.baseAddress! + offset, data.count - offset)
       }
-      writeBuffer = writeBuffer.subdata(in: written ..< writeBuffer.count)
-      bytesToWrite -= written
+      let code = errno
+      if written < 0 {
+        if code == EINTR {
+          continue
+        }
+        throw TSocketTransport.socketError("write", code)
+      }
+      offset += written
     }
+  }
+
+  private static func socketError(_ operation: String, _ code: Int32) -> TTransportError {
+    let reason = String(cString: strerror(code))
+    return TTransportError(error: .unknown, message: "Socket \(operation) failed: \(reason)")
   }
   
   public func flush() throws {
