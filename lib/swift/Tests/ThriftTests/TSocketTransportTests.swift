@@ -27,6 +27,9 @@ import Foundation
 import XCTest
 @testable import Thrift
 
+/// The number of SIGPIPE signals that the process got.
+private var brokenPipeSignals = 0
+
 /// Tests TSocketTransport against the other end of a socket pair.
 class TSocketTransportTests: XCTestCase {
   var transport: TSocketTransport!
@@ -79,6 +82,20 @@ class TSocketTransportTests: XCTestCase {
     let invalid = TSocketTransport(socketDescriptor: -1)
     XCTAssertThrowsError(try invalid.read(size: 4))
     XCTAssertThrowsError(try invalid.write(data: Data([1, 2, 3])))
+  }
+
+  func testWriteThrowsOnceThePeerHasClosed() throws {
+    // SIGPIPE ends the process by default: count it instead.
+    brokenPipeSignals = 0
+    let previous = signal(SIGPIPE) { _ in brokenPipeSignals += 1 }
+    defer { signal(SIGPIPE, previous) }
+    close(peer)
+    peer = -1
+
+    XCTAssertThrowsError(try transport.write(data: Data([1, 2, 3]))) {
+      assertCode(of: $0, is: .notOpen)
+    }
+    XCTAssertEqual(brokenPipeSignals, 0, "the process got SIGPIPE")
   }
 
   func testClosesItsDescriptorOnce() throws {

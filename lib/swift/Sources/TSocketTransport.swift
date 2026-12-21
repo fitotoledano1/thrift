@@ -39,8 +39,13 @@ fileprivate extension RunLoopMode {
 private struct Sys {
   #if os(Linux)
   static let read = Glibc.read
-  static let write = Glibc.write
   static let close = Glibc.close
+
+  /// Glibc.write, but once the peer has closed the connection it only fails with
+  /// EPIPE. The original also raises SIGPIPE then, which ends the process.
+  static func write(_ descriptor: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
+    return Glibc.send(descriptor, bytes, count, Int32(MSG_NOSIGNAL))
+  }
   #else
   static let read = Darwin.read
   static let write = Darwin.write
@@ -268,7 +273,13 @@ public class TSocketTransport : TTransport {
 
   private static func socketError(_ operation: String, _ code: Int32) -> TTransportError {
     let reason = String(cString: strerror(code))
-    return TTransportError(error: .unknown, message: "Socket \(operation) failed: \(reason)")
+    let error: TTransportError.ErrorCode
+    switch code {
+    case EPIPE, ECONNRESET, ENOTCONN: error = .notOpen
+    case EAGAIN, ETIMEDOUT:           error = .timedOut
+    default:                          error = .unknown
+    }
+    return TTransportError(error: error, message: "Socket \(operation) failed: \(reason)")
   }
   
   public func flush() throws {
