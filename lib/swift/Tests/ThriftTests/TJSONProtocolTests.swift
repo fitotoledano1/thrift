@@ -192,6 +192,39 @@ class TJSONProtocolTests: XCTestCase {
       }
     }
 
+    /// A protocol that reads the given JSON text.
+    private func makeProto(_ json: String) -> TJSONProtocol {
+        transport.reset(readBuffer: json.data(using: .utf8)!)
+        return TJSONProtocol(on: transport)
+    }
+
+    func testStringEscapesAreDecoded() throws {
+        XCTAssertEqual(try makeProto(#""\"\\\/\b\f\n\r\t""#).read() as String,
+                       "\"\\/\u{8}\u{C}\n\r\t")
+        XCTAssertEqual(try makeProto(#""\u0041\u0001\u00e9\u20AC""#).read() as String,
+                       "A\u{1}\u{E9}\u{20AC}")
+        // U+1F600 is written as a surrogate pair.
+        XCTAssertEqual(try makeProto(#""<\ud83d\ude00>""#).read() as String, "<\u{1F600}>")
+    }
+
+    func testStringEscapesRoundTrip() throws {
+        var text = "/ \u{7F} \u{E9} \u{20AC} \u{1F600}"
+        for value in UInt8(0)..<0x60 {
+            text.unicodeScalars.append(UnicodeScalar(value))
+        }
+        try proto.write(text)
+        try transport.flush()
+        XCTAssertEqual(try proto.read() as String, text)
+    }
+
+    func testMalformedEscapesAreRejected() {
+        for json in [#""\x""#, #""\0""#, #""\u12g4""#, #""\u+123""#, #""\ud83d""#,
+                     #""\ud83dx""#, #""\ud83d\n""#, #""\ud83d\ud83d""#, #""\ud83d\u0041""#,
+                     #""\ude00""#, #""\"#, #""\u12"#] {
+            XCTAssertThrowsError(try makeProto(json).read() as String, "accepted \(json)")
+        }
+    }
+
     func testBase64WriteRead() {
         let writeText = "!testing base64 read and write ..."
         let writeData = writeText.data(using: .utf8)!

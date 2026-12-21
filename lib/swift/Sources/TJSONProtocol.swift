@@ -245,74 +245,66 @@ public class TJSONProtocol: TProtocol {
      Read in a JSON string, unescaping as appropriate. Skip reading from the context if skipContext is true.
      */
     func readJsonString(skipContext: Bool) throws -> [UInt8] {
-        var codeunits: [Character] = []
-
         if (!skipContext) {
             try context.readConditionalDelimiter()
         }
         try readJsonSyntaxChar(bytes: TJSONProtocolConstants.Quote)
 
-        var dataBuffer = Data()
+        var bytesResult: [UInt8] = []
+        // The first half of a surrogate pair, until the second half has been read.
+        var highSurrogate: UInt16?
         while (true) {
             var ch: UInt8 = try reader.read()
-            if (ch == TJSONProtocolConstants.Quote[0]) {
-                break
+            let escaped = ch == TJSONProtocolConstants.Backslash[0]
+            if (escaped) {
+                // distinguish between \uXXXX and \?
+                ch = try reader.read()
+                if (ch == TJSONProtocolConstants.EscSequences[1]) {
+                    let wch = try readJsonEscapedCodeUnit()
+                    if let high = highSurrogate, try wch.isLowSurrogate() {
+                        let pair = String(decoding: [high, wch], as: UTF16.self)
+                        bytesResult.append(contentsOf: pair.utf8)
+                        highSurrogate = nil
+                    } else if try highSurrogate == nil && wch.isHighSurrogate() {
+                        highSurrogate = wch
+                    } else if highSurrogate == nil, let scalar = UnicodeScalar(wch) {
+                        bytesResult.append(contentsOf: String(Character(scalar)).utf8)
+                    } else {
+                        throw TProtocolError(error: .invalidData, message: "Unpaired surrogate")
+                    }
+                    continue
+                }
             }
 
-            // Escaped?
-            if (ch != TJSONProtocolConstants.EscSequences[0]) {
-                dataBuffer.append([ch], count: 1)
-                continue
+            if (highSurrogate != nil) {
+                throw TProtocolError(error: .invalidData, message: "Expected low surrogate char")
             }
-
-            // distinguish between \uXXXX and \?
-            ch = try reader.read()
-            if (ch != TJSONProtocolConstants.EscSequences[1]) { // control chars like \n
-                guard let off: Int = TJSONProtocolConstants.EscSequences.firstIndex(of: ch) else {
+            if (escaped) { // control chars like \n
+                let escape = ch.asCharacter()
+                guard let off = TJSONProtocolConstants.EscapeChars.firstIndex(of: escape) else {
                     throw TProtocolError(error: .invalidData, message: "Expected control char")
                 }
                 ch = TJSONProtocolConstants.EscapeCharValues[off]
-                dataBuffer.append([ch], count: 1)
-                continue
+            } else if (ch == TJSONProtocolConstants.Quote[0]) {
+                break
             }
-
-            // It's \uXXXX
-            let tempData: Data = try transport.readAll(size: 4)
-            let wch = Int16( ((tempData[0]).toHexChar() << 12) +
-                             ((tempData[1]).toHexChar() << 8) +
-                             ((tempData[2]).toHexChar() << 4) +
-                             ((tempData[3]).toHexChar()) )
-            guard let wchScalar = UnicodeScalar(Int(wch)) else {
-                throw TProtocolError(error: .invalidData, message: "Expected Unicode character")
-            }
-
-            if (try wch.magnitude.isHighSurrogate()) {
-                if (codeunits.count > 0) {
-                    throw TProtocolError(error: .invalidData, message: "Expected low surrogate char")
-                }
-                codeunits.append(Character(wchScalar))
-            } else if (try wch.magnitude.isLowSurrogate()) {
-                if (codeunits.count == 0) {
-                    throw TProtocolError(error: .invalidData, message: "Expected high surrogate char")
-                }
-                codeunits.append(Character(wchScalar))
-                guard let codeunitsData = String(codeunits).data(using: .utf8) else {
-                    throw TProtocolError(error: .invalidData, message: "Codeunits cannot be converted to string bytes")
-                }
-                dataBuffer.append(codeunitsData)
-                codeunits.removeAll()
-            } else {
-                let bytesArray: [UInt8] = withUnsafeBytes(of: wch.bigEndian, Array.init)
-                dataBuffer.append(Data(bytes: bytesArray, count: bytesArray.count))
-            }
-         }
-
-        if (codeunits.count > 0) {
-            throw TProtocolError(error: .invalidData, message: "Expected low surrogate char")
+            bytesResult.append(ch)
         }
-
-        let bytesResult: [UInt8] = dataBuffer.map { $0 }
         return bytesResult
+    }
+
+    /**
+     Read the four hex digits of a \uXXXX escape
+     */
+    private func readJsonEscapedCodeUnit() throws -> UInt16 {
+        var value: UInt16 = 0
+        for _ in 0..<4 {
+            guard let digit = try reader.read().asCharacter().hexDigitValue else {
+                throw TProtocolError(error: .invalidData, message: "Expected hex digit")
+            }
+            value = value << 4 | UInt16(digit)
+        }
+        return value
     }
 
     /**
@@ -969,9 +961,10 @@ public struct TJSONProtocolConstants {
         1, 1, qt, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1
     ]
 
+    // What follows the backslash of an escape, and what it stands for:
     // \b -> \u{0008}
     // \f -> \u{000C}
-    public static let EscapeChars: [Character] = ["\"", "\\", "/", "\u{0008}", "\u{000C}", "\n", "\r", "\t" ]
+    public static let EscapeChars: [Character] = ["\"", "\\", "/", "b", "f", "n", "r", "t"]
     public static let EscapeCharValues: [UInt8] = "\"\\/\u{0008}\u{000C}\n\r\t".asciiBytes()
     public static let EscSequences: [UInt8] = "\\u00".asciiBytes()
 
