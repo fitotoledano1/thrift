@@ -125,7 +125,7 @@ extension TCFSocketTransport: StreamDelegate { }
 #endif
 
 
-/// TSocketTransport, posix sockets.  Supports IPv4 only for now
+/// TSocketTransport, posix sockets over IPv4 or IPv6, or Unix domain sockets
 public class TSocketTransport : TTransport {
   public var socketDescriptor: Int32
   
@@ -140,37 +140,45 @@ public class TSocketTransport : TTransport {
   }
   
   
+  /// Connects to the first address of `hostname` that accepts the
+  /// connection, over IPv6 or IPv4.
   public convenience init(hostname: String, port: Int) throws {
-    guard let hp = gethostbyname(hostname.cString(using: .utf8)!)?.pointee,
-      let hostAddr = in_addr(hostent: hp) else {
-        throw TTransportError(error: .unknown, message: "Invalid address: \(hostname)")
-    }
-    
-    
+    var hints = addrinfo()
+    hints.ai_family = AF_UNSPEC
     #if os(Linux)
-      let sock = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
-      var addr = sockaddr_in(sin_family: sa_family_t(AF_INET),
-                             sin_port: in_port_t(htons(UInt16(port))),
-                             sin_addr: hostAddr,
-                             sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
+      hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
     #else
-      let sock = socket(AF_INET, SOCK_STREAM, 0)
-      
-      var addr = sockaddr_in(sin_len: UInt8(MemoryLayout<sockaddr_in>.size),
-                             sin_family: sa_family_t(AF_INET),
-                             sin_port: in_port_t(htons(UInt16(port))),
-                             sin_addr: hostAddr,
-                             sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
-      
+      hints.ai_socktype = SOCK_STREAM
     #endif
-    
-    let addrPtr = withUnsafePointer(to: &addr){ UnsafePointer<sockaddr>(OpaquePointer($0)) }
-    
-    let connected = connect(sock, addrPtr, UInt32(MemoryLayout<sockaddr_in>.size))
-    if connected != 0 {
-      throw TTransportError(error: .notOpen, message: "Error binding to host: \(hostname) \(port)")
+    var addresses: UnsafeMutablePointer<addrinfo>?
+    let status = getaddrinfo(hostname, String(port), &hints, &addresses)
+    guard status == 0, let first = addresses else {
+      let reason = String(cString: gai_strerror(status))
+      throw TTransportError(error: .unknown, message: "Invalid address: \(hostname) (\(reason))")
     }
-    
+    defer { freeaddrinfo(first) }
+
+    var sock: Int32 = -1
+    var code: Int32 = 0
+    var next: UnsafeMutablePointer<addrinfo>? = first
+    while let address = next?.pointee, sock < 0 {
+      let candidate = socket(address.ai_family, address.ai_socktype, address.ai_protocol)
+      if candidate >= 0 && connect(candidate, address.ai_addr, address.ai_addrlen) == 0 {
+        sock = candidate
+      } else {
+        code = errno
+        if candidate >= 0 {
+          _ = Sys.close(candidate)
+        }
+      }
+      next = address.ai_next
+    }
+    guard sock >= 0 else {
+      let reason = String(cString: strerror(code))
+      throw TTransportError(error: .notOpen,
+                            message: "Error connecting to host: \(hostname) \(port) (\(reason))")
+    }
+
     self.init(socketDescriptor: sock)
   }
 
