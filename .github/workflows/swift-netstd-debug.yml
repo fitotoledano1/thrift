@@ -9,12 +9,18 @@ permissions:
 
 jobs:
   netstd-swift:
+    name: netstd-swift (${{ matrix.variant }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [ipv4, ipv4-errno, dual-noerrno, dual]
+    env:
+      VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0
 
       - name: Install dependencies
         run: |
@@ -34,19 +40,6 @@ jobs:
           tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/swift" --strip-components=1
           echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
 
-      - name: The IPv6 connect test, before and after the fix
-        working-directory: lib/swift
-        run: |
-          cp Sources/TSocketTransport.swift /tmp/TSocketTransport.fixed
-          git show e39f32c36:lib/swift/Sources/TSocketTransport.swift > Sources/TSocketTransport.swift
-          echo "::group::before the fix (expected to fail)"
-          if swift test --filter TSocketTransportTests.testConnectsOverIPv6; then echo "BEFORE: passed"; else echo "BEFORE: failed"; fi
-          echo "::endgroup::"
-          cp /tmp/TSocketTransport.fixed Sources/TSocketTransport.swift
-          echo "::group::after the fix (expected to pass)"
-          swift test --filter TSocketTransportTests && echo "AFTER: passed"
-          echo "::endgroup::"
-
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: "11.0.x"
@@ -56,6 +49,9 @@ jobs:
           cmake -S compiler/cpp -B "$RUNNER_TEMP/compiler" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
           cmake --build "$RUNNER_TEMP/compiler" -j4 --target thrift-compiler
           cp "$RUNNER_TEMP/compiler/bin/thrift" compiler/cpp/thrift
+
+      - name: Use the variant's socket transport
+        run: cp ".github/debug-variants/$VARIANT.swift" lib/swift/Sources/TSocketTransport.swift
 
       - name: Build the Swift test programs
         working-directory: test/swift/CrossTests
@@ -68,38 +64,29 @@ jobs:
 
       - name: Build the .NET test programs
         working-directory: test/netstd
-        run: dotnet --list-sdks && dotnet build -c Release
+        run: dotnet build -c Release
 
-      - name: Where the .NET server listens
-        working-directory: test/netstd
+      - name: When the .NET server accepts IPv4 and IPv6, and the client against it
         run: |
-          dotnet run --no-build --project=Server/Server.csproj --configuration=Release --port=9191 > /tmp/netstd-server.log 2>&1 &
-          pid=$!
-          sleep 15
-          ss -ltn | grep -E 'State|9191' || true
-          python3 - <<'PY'
-          import socket
-          for family, host in ((socket.AF_INET, '127.0.0.1'), (socket.AF_INET6, '::1')):
-              s = socket.socket(family)
-              print(host, 'connect_ex ->', s.connect_ex((host, 9191)))
-              s.close()
-          PY
-          kill $pid || true
-          cat /tmp/netstd-server.log
+          python3 -I .github/debug-variants/probe.py test/netstd \
+            "$PWD/test/swift/CrossTests/bin/TestClient" 6 -- \
+            dotnet run --no-build --project=Server/Server.csproj --configuration=Release server
 
-      - name: Run the .NET server against the Swift client repeatedly
+      - name: The cross-test runner, verbose
         run: |
-          failed=0
           for i in 1 2 3 4 5 6; do
-            echo "::group::iteration $i"
             rm -rf test/log
-            if ! python3 test/test.py --retry-count 0 --server netstd --client swift; then
-              failed=1
-              for f in test/log/*swift*client.log; do
-                echo "===== $f"
-                tail -c 3000 "$f"
-              done
-            fi
+            python3 test/test.py -v --retry-count 0 --server netstd --client swift > "/tmp/run-$i.log" 2>&1 || true
+            echo "::group::iteration $i"
+            grep -E 'server ready|maybe false positive|Connected after|may not be ready|not open|server process is exited' "/tmp/run-$i.log" | sed -E 's/^.*(server ready|maybe false positive|Connected after|may not be ready|not open|server process)/\1/' | sort | uniq -c
+            grep -E '^netstd-swift' "/tmp/run-$i.log" || true
+            for f in test/log/*swift*client.log; do
+              if grep -q -E 'Fatal error|Error' "$f"; then
+                echo "----- $f"
+                grep -E 'Fatal error|Message' "$f" | head -4
+              fi
+            done
             echo "::endgroup::"
           done
-          exit $failed
+          echo "== results over all iterations"
+          cat /tmp/run-*.log | grep -E '^netstd-swift' | awk '{print $2, $3, $4}' | sort | uniq -c

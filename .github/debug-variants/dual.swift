@@ -1,0 +1,255 @@
+
+/*
+ * Licensed to the Apache Software Foundation (ASF) under one
+ * or more contributor license agreements. See the NOTICE file
+ * distributed with this work for additional information
+ * regarding copyright ownership. The ASF licenses this file
+ * to you under the Apache License, Version 2.0 (the
+ * "License"); you may not use this file except in compliance
+ * with the License. You may obtain a copy of the License at
+ *
+ *   http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing,
+ * software distributed under the License is distributed on an
+ * "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ * KIND, either express or implied. See the License for the
+ * specific language governing permissions and limitations
+ * under the License.
+ */
+
+
+#if os(OSX) || os(iOS) || os(watchOS) || os(tvOS)
+  import Darwin
+#elseif os(Linux) || os(FreeBSD) || os(PS4) || os(Android)
+  import Glibc
+  import Dispatch
+#endif
+
+import Foundation
+import CoreFoundation
+
+#if !swift(>=4.2)
+// Swift 3/4 compatibility
+fileprivate extension RunLoopMode {
+  static let `default` = defaultRunLoopMode
+}
+#endif
+
+private struct Sys {
+  #if os(Linux)
+  static let read = Glibc.read
+  static let write = Glibc.write
+  static let close = Glibc.close
+  #else
+  static let read = Darwin.read
+  static let write = Darwin.write
+  static let close = Darwin.close
+  #endif
+}
+
+extension in_addr {
+  public init?(hostent: hostent?) {
+    guard let host = hostent, host.h_addr_list != nil, host.h_addr_list.pointee != nil else {
+      return nil
+    }
+    self.init()
+    memcpy(&self, host.h_addr_list.pointee!, Int(host.h_length))
+    
+  }
+}
+
+
+#if os(Linux)
+  /// TCFSocketTransport currently unavailable
+  /// remove comments and build to see why/fix
+  /// currently CF[Read|Write]Stream's can't cast to [Input|Output]Streams which breaks things
+#else
+extension Stream.PropertyKey {
+  static let SSLPeerTrust = Stream.PropertyKey(kCFStreamPropertySSLPeerTrust as String)
+}
+
+/// TCFSocketTransport, uses CFSockets and (NS)Stream's
+public class TCFSocketTransport: TStreamTransport {
+    public init?(hostname: String, port: Int, secure: Bool = false) {
+    
+    var inputStream: InputStream
+    var outputStream: OutputStream
+    
+    var readStream:  Unmanaged<CFReadStream>?
+    var writeStream:  Unmanaged<CFWriteStream>?
+    CFStreamCreatePairWithSocketToHost(kCFAllocatorDefault,
+                                       hostname as CFString,
+                                       UInt32(port),
+                                       &readStream,
+                                       &writeStream)
+    
+    if let readStream = readStream?.takeRetainedValue(),
+      let writeStream = writeStream?.takeRetainedValue() {
+        CFReadStreamSetProperty(readStream, .shouldCloseNativeSocket, kCFBooleanTrue)
+        CFWriteStreamSetProperty(writeStream, .shouldCloseNativeSocket, kCFBooleanTrue)
+      
+        if secure {
+            CFReadStreamSetProperty(readStream, .socketSecurityLevel, StreamSocketSecurityLevel.negotiatedSSL.rawValue as CFString)
+            CFWriteStreamSetProperty(writeStream, .socketSecurityLevel, StreamSocketSecurityLevel.negotiatedSSL.rawValue as CFString)
+        }
+
+      inputStream = readStream as InputStream
+      inputStream.schedule(in: .current, forMode: .default)
+      inputStream.open()
+      
+      outputStream = writeStream as OutputStream
+      outputStream.schedule(in: .current, forMode: .default)
+      outputStream.open()
+      
+    } else {
+      
+      if readStream != nil {
+        readStream?.release()
+      }
+      if writeStream != nil {
+        writeStream?.release()
+      }
+      super.init(inputStream: nil, outputStream: nil)
+      return nil
+    }
+    
+    super.init(inputStream: inputStream, outputStream: outputStream)
+    
+    self.input?.delegate = self
+    self.output?.delegate = self
+  }
+}
+
+extension TCFSocketTransport: StreamDelegate { }
+#endif
+
+
+/// TSocketTransport, posix sockets over IPv4 or IPv6, or Unix domain sockets
+public class TSocketTransport : TTransport {
+  public var socketDescriptor: Int32
+  
+  
+  
+  /// Initialize from an already set up socketDescriptor.
+  /// Expects socket that's already bound/connected (i.e. from listening)
+  ///
+  /// - parameter socketDescriptor: posix socket descriptor (Int32)
+  public init(socketDescriptor: Int32) {
+    self.socketDescriptor = socketDescriptor
+  }
+  
+  
+  /// Connects to the first address of `hostname` that accepts the
+  /// connection, over IPv6 or IPv4.
+  public convenience init(hostname: String, port: Int) throws {
+    var hints = addrinfo()
+    hints.ai_family = AF_UNSPEC
+    #if os(Linux)
+      hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+    #else
+      hints.ai_socktype = SOCK_STREAM
+    #endif
+    var addresses: UnsafeMutablePointer<addrinfo>?
+    let status = getaddrinfo(hostname, String(port), &hints, &addresses)
+    guard status == 0, let first = addresses else {
+      let reason = String(cString: gai_strerror(status))
+      throw TTransportError(error: .unknown, message: "Invalid address: \(hostname) (\(reason))")
+    }
+    defer { freeaddrinfo(first) }
+
+    var sock: Int32 = -1
+    var code: Int32 = 0
+    var next: UnsafeMutablePointer<addrinfo>? = first
+    while let address = next?.pointee, sock < 0 {
+      let candidate = socket(address.ai_family, address.ai_socktype, address.ai_protocol)
+      if candidate >= 0 && connect(candidate, address.ai_addr, address.ai_addrlen) == 0 {
+        sock = candidate
+      } else {
+        code = errno
+        if candidate >= 0 {
+          _ = Sys.close(candidate)
+        }
+      }
+      next = address.ai_next
+    }
+    guard sock >= 0 else {
+      let reason = String(cString: strerror(code))
+      throw TTransportError(error: .notOpen,
+                            message: "Error connecting to host: \(hostname) \(port) (\(reason))")
+    }
+
+    self.init(socketDescriptor: sock)
+  }
+
+  public convenience init(path: String) throws {
+    let socket = UnixSocket(path: path)
+    let errno = socket.connect()
+    guard errno == 0 else {
+      throw TTransportError(error: .notOpen, message: "Error binding to socket at path: \(path). Errno: \(errno)")
+    }
+    self.init(socketDescriptor: socket.fd)
+  }
+  
+  deinit {
+    close()
+  }
+  
+  public func readAll(size: Int) throws -> Data {
+    var out = Data()
+    while out.count < size {
+      // A read can return less than asked for: ask only for what is missing.
+      let chunk = try self.read(size: size - out.count)
+      if chunk.isEmpty {
+        throw TTransportError(error: .endOfFile)
+      }
+      out.append(chunk)
+    }
+    return out
+  }
+
+  public func read(size: Int) throws -> Data {
+    var buff = Array<UInt8>.init(repeating: 0, count: size)
+    var readBytes: Int
+    var code: Int32
+    repeat {
+      readBytes = Sys.read(socketDescriptor, &buff, size)
+      code = errno
+    } while readBytes < 0 && code == EINTR
+    guard readBytes >= 0 else {
+      throw TSocketTransport.socketError("read", code)
+    }
+    return Data(buff[0..<readBytes])
+  }
+
+  public func write(data: Data) throws {
+    var offset = 0
+    while offset < data.count {
+      let written = data.withUnsafeBytes {
+        Sys.write(socketDescriptor, $0.baseAddress! + offset, data.count - offset)
+      }
+      let code = errno
+      if written < 0 {
+        if code == EINTR {
+          continue
+        }
+        throw TSocketTransport.socketError("write", code)
+      }
+      offset += written
+    }
+  }
+
+  private static func socketError(_ operation: String, _ code: Int32) -> TTransportError {
+    let reason = String(cString: strerror(code))
+    return TTransportError(error: .unknown, message: "Socket \(operation) failed: \(reason)")
+  }
+  
+  public func flush() throws {
+    // nothing to do
+  }
+  
+  public func close() {
+    shutdown(socketDescriptor, Int32(SHUT_RDWR))
+    _ = Sys.close(socketDescriptor)
+  }
+}
