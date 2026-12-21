@@ -17,36 +17,81 @@
 * under the License.
 */
 
+#if os(Linux)
+import Glibc
+#else
+import Darwin
+#endif
+
 import XCTest
 import Foundation
 @testable import Thrift
 
-private protocol CalculatorService { }
+/// Works like the processors that the compiler generates. "echo" returns its
+/// argument, "fail" throws an error that the service does not declare, and any
+/// other name is an unknown method.
+private class EchoProcessor: TProcessor {
+  struct HandlerError: Error { }
 
-private class Calculator: CalculatorService { }
-
-private class CalculatorProcessor: TProcessor {
-  private let service: CalculatorService
-
-  init(service: CalculatorService) {
-    self.service = service
-  }
-
-  var processCalled = false
   func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
-    processCalled = true
+    let (name, _, sequenceID) = try inProtocol.readMessageBegin()
+    var argument = ""
+    while case let (_, type, id) = try inProtocol.readFieldBegin(), type != .stop {
+      if id == 1 {
+        argument = try inProtocol.read()
+      } else {
+        try inProtocol.skip(type: type)
+      }
+      try inProtocol.readFieldEnd()
+    }
+    try inProtocol.readMessageEnd()
+
+    switch name {
+    case "echo":
+      try outProtocol.writeMessageBegin(name: name, type: .reply, sequenceID: sequenceID)
+      try outProtocol.writeFieldValue(argument, name: "success", type: .string, id: 0)
+      try outProtocol.writeFieldStop()
+      try outProtocol.writeMessageEnd()
+    case "fail":
+      throw HandlerError()
+    default:
+      let error = TApplicationError(error: .unknownMethod(methodName: name))
+      try outProtocol.writeException(messageName: name, sequenceID: sequenceID, ex: error)
+    }
+    try outProtocol.transport.flush()
   }
 }
 
-/// Waits for a message, until the client leaves.
-private class WaitingProcessor: TProcessor {
-  func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
-    _ = try inProtocol.readMessageBegin()
+/// A client whose calls end after 5 seconds at the latest.
+private class Client {
+  let transport: TSocketTransport
+  let proto: TBinaryProtocol
+
+  init(port: Int) throws {
+    transport = try TSocketTransport(hostname: "127.0.0.1", port: port, connectTimeout: 5)
+    transport.timeout = 5
+    proto = TBinaryProtocol(on: transport)
+  }
+
+  func send(_ name: String, _ argument: String, sequenceID: Int32 = 0) throws {
+    try proto.writeMessageBegin(name: name, type: .call, sequenceID: sequenceID)
+    try proto.writeFieldValue(argument, name: "argument", type: .string, id: 1)
+    try proto.writeFieldStop()
+    try proto.writeMessageEnd()
+  }
+
+  func echo(_ argument: String) throws -> String {
+    try send("echo", argument)
+    try proto.readResultMessageBegin()
+    _ = try proto.readFieldBegin()
+    let result: String = try proto.read()
+    _ = try proto.readFieldBegin()
+    return result
   }
 }
 
 /// Tells when it serves a client.
-private class ObservedServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, WaitingProcessor> {
+private class ObservedServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, EchoProcessor> {
   var willServe: ((FileHandle) -> Void)?
 
   override func createTransport(fileHandle: FileHandle) -> TTransport {
@@ -55,26 +100,73 @@ private class ObservedServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, Wa
   }
 }
 
+/// Runs a server and its clients in this process. Every test has a time limit.
 class TSocketServerTests: XCTestCase {
+  private typealias Server = TSocketServer<TBinaryProtocol, TBinaryProtocol, EchoProcessor>
+
+  private func startServer() throws -> (Server, port: Int) {
+    let server = try Server(port: 0, inProtocol: TBinaryProtocol.self,
+                            outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
+    return (server, localPort(of: server.socketFileHandle.fileDescriptor))
+  }
+
+  /// Runs `clients` on another thread, as the server needs the main thread, and
+  /// fails the test if they take more than `limit` seconds.
+  private func run(limit: TimeInterval = 20, clients: @escaping () throws -> Void) {
+    let finished = expectation(description: "clients finished")
+    Thread.detachNewThread {
+      do {
+        try clients()
+      } catch {
+        XCTFail("\(error)")
+      }
+      finished.fulfill()
+    }
+    wait(for: [finished], timeout: limit)
+  }
+
   func testInit() throws {
-    let service: CalculatorService = Calculator()
-    let processor: CalculatorProcessor = CalculatorProcessor(service: service)
-    let _: TSocketServer<TBinaryProtocol, TBinaryProtocol, CalculatorProcessor> = 
-      try TSocketServer(port: 9090, inProtocol: TBinaryProtocol.self, outProtocol: TBinaryProtocol.self, processor: processor)
+    XCTAssertNoThrow(try startServer())
+  }
+
+  func testServesOthersAfterAClientResetsItsConnection() throws {
+    let (_, port) = try startServer()
+    run {
+      let other = try Client(port: port)
+      XCTAssertEqual(try other.echo("a"), "a")
+
+      let client = connectToLoopback(port: port)
+      XCTAssertEqual(write(client, [0x80, 0x01] as [UInt8], 2), 2)
+      usleep(100_000)
+      resetConnection(client)
+      usleep(100_000)
+
+      XCTAssertEqual(try other.echo("b"), "b")
+      XCTAssertEqual(try Client(port: port).echo("c"), "c")
+    }
+  }
+
+  func testServesOthersAfterAClientLeavesBeforeItsReplies() throws {
+    let (_, port) = try startServer()
+    run {
+      for _ in 0..<5 {
+        let client = try Client(port: port)
+        for _ in 0..<200 {
+          try client.send("echo", String(repeating: "x", count: 1000))
+        }
+        client.transport.close()
+      }
+      XCTAssertEqual(try Client(port: port).echo("a"), "a")
+    }
   }
 
   func testAnswersAreSentWithoutDelay() throws {
     let server = try ObservedServer(port: 0, inProtocol: TBinaryProtocol.self,
-                                    outProtocol: TBinaryProtocol.self,
-                                    processor: WaitingProcessor())
-    let served = expectation(description: "served")
-    server.willServe = {
-      XCTAssertTrue(sendsWithoutDelay($0.fileDescriptor))
-      served.fulfill()
-    }
+                                    outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
+    server.willServe = { XCTAssertTrue(sendsWithoutDelay($0.fileDescriptor)) }
     let port = localPort(of: server.socketFileHandle.fileDescriptor)
-    let client = try TSocketTransport(hostname: "127.0.0.1", port: port)
-    withExtendedLifetime(client) { wait(for: [served], timeout: 5) }
+    run {
+      XCTAssertEqual(try Client(port: port).echo("a"), "a")
+    }
   }
-
 }

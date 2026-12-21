@@ -45,7 +45,9 @@ private struct Sys {
   /// Glibc.write, but once the peer has closed the connection it only fails with
   /// EPIPE. The original also raises SIGPIPE then, which ends the process.
   static func write(_ descriptor: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
-    return Glibc.send(descriptor, bytes, count, Int32(MSG_NOSIGNAL))
+    let sent = Glibc.send(descriptor, bytes, count, Int32(MSG_NOSIGNAL))
+    // A file handle can be a file or a pipe as well.
+    return sent < 0 && errno == ENOTSOCK ? Glibc.write(descriptor, bytes, count) : sent
   }
   #else
   static let read = Darwin.read
@@ -318,51 +320,71 @@ public class TSocketTransport : TTransport {
     guard size >= 0 else {
       throw TTransportError(error: .negativeSize, message: "Cannot read \(size) bytes")
     }
-    var buff = Array<UInt8>.init(repeating: 0, count: min(size, TSocketTransport.maxReadSize))
-    var readBytes: Int
-    var code: Int32
-    repeat {
-      readBytes = Sys.read(socketDescriptor, &buff, buff.count)
-      code = errno
-    } while readBytes < 0 && code == EINTR
-    guard readBytes >= 0 else {
-      // Without a timeout, EAGAIN is from a non-blocking socket that has no data yet.
-      if timeout > 0 || code != EAGAIN {
-        close()
+    do {
+      return try TSocketTransport.read(from: socketDescriptor, size: size)
+    } catch {
+      // Without a timeout, this is a non-blocking socket that has no data yet.
+      if timeout == 0, case .timedOut? = (error as? TTransportError)?.error {
+        throw error
       }
-      throw TSocketTransport.socketError("read", code)
+      close()
+      throw error
     }
-    return Data(buff[0..<readBytes])
   }
 
   public func write(data: Data) throws {
     try checkOpen()
+    do {
+      try TSocketTransport.write(data, to: socketDescriptor)
+    } catch {
+      close()
+      throw error
+    }
+  }
+
+  /// Waits for data on `descriptor` and returns what has arrived, at most `size`
+  /// bytes.
+  static func read(from descriptor: Int32, size: Int) throws -> Data {
+    var buff = Array<UInt8>.init(repeating: 0, count: min(size, maxReadSize))
+    var readBytes: Int
+    var code: Int32
+    repeat {
+      readBytes = Sys.read(descriptor, &buff, buff.count)
+      code = errno
+    } while readBytes < 0 && code == EINTR
+    guard readBytes >= 0 else {
+      throw error("Reading", code)
+    }
+    return Data(buff[0..<readBytes])
+  }
+
+  /// Writes all of `data` to `descriptor`.
+  static func write(_ data: Data, to descriptor: Int32) throws {
     var offset = 0
     while offset < data.count {
       let written = data.withUnsafeBytes {
-        Sys.write(socketDescriptor, $0.baseAddress! + offset, data.count - offset)
+        Sys.write(descriptor, $0.baseAddress! + offset, data.count - offset)
       }
       let code = errno
       if written < 0 {
         if code == EINTR {
           continue
         }
-        close()
-        throw TSocketTransport.socketError("write", code)
+        throw error("Writing", code)
       }
       offset += written
     }
   }
 
-  private static func socketError(_ operation: String, _ code: Int32) -> TTransportError {
+  private static func error(_ operation: String, _ code: Int32) -> TTransportError {
     let reason = String(cString: strerror(code))
     let error: TTransportError.ErrorCode
     switch code {
-    case EPIPE, ECONNRESET, ENOTCONN: error = .notOpen
-    case EAGAIN, ETIMEDOUT:           error = .timedOut
-    default:                          error = .unknown
+    case EPIPE, ECONNRESET, ENOTCONN, EBADF: error = .notOpen
+    case EAGAIN, ETIMEDOUT:                  error = .timedOut
+    default:                                 error = .unknown
     }
-    return TTransportError(error: error, message: "Socket \(operation) failed: \(reason)")
+    return TTransportError(error: error, message: "\(operation) failed: \(reason)")
   }
   
   public func flush() throws {

@@ -32,10 +32,17 @@ public class TFileHandleTransport: TTransport {
     self.init(inputFileHandle: fileHandle, outputFileHandle: fileHandle)
   }
   
+  // FileHandle's own readData(ofLength:) and write(_:) have no way to report an error.
+  // The null device is the only handle without a descriptor.
+
   public func read(size: Int) throws -> Data {
     var data = Data()
+    if inputFileHandle === FileHandle.nullDevice {
+      return data
+    }
     while data.count < size {
-      let read = inputFileHandle.readData(ofLength: size - data.count)
+      let read = try TSocketTransport.read(from: inputFileHandle.fileDescriptor,
+                                           size: size - data.count)
       data.append(read)
       if read.count == 0 {
         break
@@ -45,7 +52,10 @@ public class TFileHandleTransport: TTransport {
   }
   
   public func write(data: Data) throws {
-    outputFileHandle.write(data)
+    if outputFileHandle === FileHandle.nullDevice {
+      return
+    }
+    try TSocketTransport.write(data, to: outputFileHandle.fileDescriptor)
   }
   
   public func flush() throws {

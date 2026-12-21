@@ -27,9 +27,6 @@ import Foundation
 import XCTest
 @testable import Thrift
 
-/// The number of SIGPIPE signals that the process got.
-private var brokenPipeSignals = 0
-
 /// Tests TSocketTransport against the other end of a socket pair.
 class TSocketTransportTests: XCTestCase {
   var transport: TSocketTransport!
@@ -135,17 +132,15 @@ class TSocketTransportTests: XCTestCase {
   }
 
   func testWriteThrowsOnceThePeerHasClosed() throws {
-    // SIGPIPE ends the process by default: count it instead.
-    brokenPipeSignals = 0
-    let previous = signal(SIGPIPE) { _ in brokenPipeSignals += 1 }
-    defer { signal(SIGPIPE, previous) }
+    let signals = BrokenPipeSignals()
+    defer { signals.stopCounting() }
     close(peer)
     peer = -1
 
     XCTAssertThrowsError(try transport.write(data: Data([1, 2, 3]))) {
       assertCode(of: $0, is: .notOpen)
     }
-    XCTAssertEqual(brokenPipeSignals, 0, "the process got SIGPIPE")
+    XCTAssertEqual(signals.count, 0, "the process got SIGPIPE")
   }
 
   func testClosesItsDescriptorOnce() throws {
@@ -273,9 +268,25 @@ class TSocketTransportTests: XCTestCase {
   }
 }
 
+private var brokenPipeSignals = 0
+
+/// Counts the SIGPIPE signals that the process gets. By default, one ends it.
+class BrokenPipeSignals {
+  private let previous = signal(SIGPIPE) { _ in brokenPipeSignals += 1 }
+  private let start = brokenPipeSignals
+
+  var count: Int {
+    return brokenPipeSignals - start
+  }
+
+  func stopCounting() {
+    signal(SIGPIPE, previous)
+  }
+}
+
 /// Sends a signal to a thread every 50 ms until stop(). The signal does nothing
 /// but interrupt the system call that the thread is waiting in.
-private class SignalSender {
+class SignalSender {
   private let timer = DispatchSource.makeTimerSource()
 
   init(to thread: pthread_t) {
@@ -305,6 +316,14 @@ private func fillBacklog(port: Int) throws -> [Int32] {
   }
   waiting.forEach { close($0) }
   throw XCTSkip("The listening socket takes any number of connections here")
+}
+
+/// Closes a TCP socket so that the peer gets a reset instead of the end of the
+/// stream.
+func resetConnection(_ fd: Int32) {
+  var option = linger(l_onoff: 1, l_linger: 0)
+  setsockopt(fd, SOL_SOCKET, SO_LINGER, &option, socklen_t(MemoryLayout<linger>.size))
+  close(fd)
 }
 
 /// Connects a new socket to `port` of the IPv4 loopback address.
@@ -371,7 +390,7 @@ func peakMemory() -> Int {
 /// its port, or skips the test where the machine has no such address.
 /// It is a free function so that `bind` is the socket call, not NSObject's
 /// `bind(_:to:withKeyPath:options:)`.
-private func listenOnLoopback(_ family: Int32) throws -> (Int32, Int) {
+func listenOnLoopback(_ family: Int32) throws -> (Int32, Int) {
   #if os(Linux)
   let fd = socket(family, Int32(SOCK_STREAM.rawValue), 0)
   #else
