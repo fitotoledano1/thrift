@@ -46,8 +46,15 @@ trap 'rm -rf "$work"' EXIT
 # These IDL files are meant to be rejected by the compiler.
 skip=" BrokenConstants.thrift "
 
+# The IDL files in this directory are for Swift only. The codegen tests of other
+# languages take every .thrift file in the repository, hence the extension .in.
+mkdir -p "$work/codegen"
+for idl in "$here"/*.thrift.in; do
+  cp "$idl" "$work/codegen/$(basename "$idl" .in)"
+done
+
 targets=()
-for idl in "$root"/test/*.thrift "$root"/test/v0.16/*.thrift; do
+for idl in "$root"/test/*.thrift "$root"/test/v0.16/*.thrift "$work"/codegen/*.thrift; do
   name="$(basename "$idl")"
   case "$skip" in
     *" $name "*) continue ;;

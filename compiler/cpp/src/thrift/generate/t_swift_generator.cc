@@ -188,6 +188,7 @@ public:
   string declare_property(t_field* tfield, bool is_private);
   string function_signature(t_function* tfunction);
   string async_function_signature(t_function* tfunction);
+  string handler_call(t_function* tfunction);
 
 
   string argument_list(t_struct* tstruct, string protocol_name, bool is_internal);
@@ -2417,6 +2418,26 @@ void t_swift_generator::generate_old_swift_service_client_async_implementation(o
 }
 
 /**
+ * The call of the function that implements tfunction, with the arguments read
+ * from the message.
+ */
+string t_swift_generator::handler_call(t_function* tfunction) {
+  string call = "handler." + (gen_cocoa_ ? function_name(tfunction) : tfunction->get_name()) + "(";
+  const vector<t_field*>& fields = tfunction->get_arglist()->get_members();
+  for (vector<t_field*>::const_iterator f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
+    string name = (*f_iter)->get_name();
+    if (f_iter != fields.begin()) {
+      call += ", ";
+    }
+    if (!gen_cocoa_ || f_iter != fields.begin()) {
+      call += name + ": ";
+    }
+    call += "args." + name;
+  }
+  return call + ")";
+}
+
+/**
  * Generates a service server implementation.
  *
  * Implemented by generating a block for each service function that
@@ -2464,6 +2485,20 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
           << '\n';
     }
 
+    if (tfunction->is_oneway() && !gen_cocoa_) {
+      indent(out) << "do";
+      block_open(out);
+      indent(out) << "try " << handler_call(tfunction) << '\n';
+      block_close(out);
+      // The client does not read a reply, so an error of the handler ends here. An error of
+      // the transport ends the connection, as in the other languages.
+      indent(out) << "catch let error where !(error is TTransportError)";
+      block_open(out);
+      indent(out) << "print(\"Internal error processing " << tfunction->get_name()
+                  << ": \\(error)\")" << '\n';
+      block_close(out);
+    }
+
     if (!tfunction->is_oneway() ) {
       string result_type = function_result_helper_struct_type(tservice, tfunction);
       indent(out) << "var result = " << result_type << "()" << '\n';
@@ -2475,25 +2510,7 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
       if (!tfunction->get_returntype()->is_void()) {
         out << "result.success = ";
       }
-      out << "try handler." << (gen_cocoa_ ? function_name(tfunction) : tfunction->get_name()) << "(";
-
-      t_struct* arg_struct = tfunction->get_arglist();
-      const vector<t_field*>& fields = arg_struct->get_members();
-      vector<t_field*>::const_iterator f_iter;
-
-      for (f_iter = fields.begin(); f_iter != fields.end();) {
-        string fieldName = (*f_iter)->get_name();
-        if (!gen_cocoa_ || f_iter != fields.begin()) {
-          out << fieldName << ": ";
-        }
-
-        out << "args." << fieldName;
-        if (++f_iter != fields.end()) {
-          out << ", ";
-        }
-      }
-
-      out << ")" << '\n';
+      out << "try " << handler_call(tfunction) << '\n';
       block_close(out);
 
       t_struct* xs = tfunction->get_xceptions();
