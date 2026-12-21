@@ -95,6 +95,45 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertThrowsError(try invalid.write(data: Data([1, 2, 3])))
   }
 
+  func testReadGoesOnAfterASignal() throws {
+    let signals = SignalSender(to: pthread_self())
+    defer { signals.stop() }
+    let peer = self.peer
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+      _ = write(peer, [1, 2, 3] as [UInt8], 3)
+    }
+    XCTAssertEqual(try transport.readAll(size: 3), Data([1, 2, 3]))
+  }
+
+  func testReadThrowsOnceTheTimeoutHasPassed() throws {
+    transport.timeout = 0.05
+    XCTAssertThrowsError(try transport.readAll(size: 1)) { assertCode(of: $0, is: .timedOut) }
+    // The answer may still come: the next call must not take it for its own.
+    XCTAssertFalse(try transport.isOpen())
+  }
+
+  func testANonBlockingSocketWithoutDataStaysOpen() throws {
+    let descriptor = transport.socketDescriptor
+    _ = fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) | O_NONBLOCK)
+    XCTAssertThrowsError(try transport.read(size: 1)) { assertCode(of: $0, is: .timedOut) }
+    XCTAssertTrue(try transport.isOpen())
+  }
+
+  func testIsNotOpenOnceThePeerHasEndedTheConnection() throws {
+    close(peer)
+    peer = -1
+    XCTAssertThrowsError(try transport.readAll(size: 1)) { assertCode(of: $0, is: .endOfFile) }
+    XCTAssertFalse(try transport.isOpen())
+  }
+
+  func testWriteThrowsOnceTheTimeoutHasPassed() throws {
+    transport.timeout = 0.05
+    XCTAssertThrowsError(try transport.write(data: Data(count: 16 << 20))) {
+      assertCode(of: $0, is: .timedOut)
+    }
+    XCTAssertFalse(try transport.isOpen())
+  }
+
   func testWriteThrowsOnceThePeerHasClosed() throws {
     // SIGPIPE ends the process by default: count it instead.
     brokenPipeSignals = 0
@@ -148,11 +187,55 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertNoThrow(try TSocketTransport(hostname: "::1", port: port))
   }
 
-  func testCallsAreSentWithoutDelay() throws {
+  func testConnectThrowsOnceTheTimeoutHasPassed() throws {
     let (listener, port) = try listenOnLoopback(AF_INET)
     defer { close(listener) }
-    let transport = try TSocketTransport(hostname: "127.0.0.1", port: port)
-    XCTAssertTrue(sendsWithoutDelay(transport.socketDescriptor))
+    let waiting = try fillBacklog(port: port)
+    defer { waiting.forEach { close($0) } }
+
+    let start = Date()
+    XCTAssertThrowsError(try TSocketTransport(hostname: "127.0.0.1", port: port,
+                                              connectTimeout: 0.2)) {
+      assertCode(of: $0, is: .notOpen)
+      XCTAssertTrue("\($0)".contains(String(cString: strerror(ETIMEDOUT))), "\($0)")
+    }
+    XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+  }
+
+  func testConnectWithATimeoutGivesABlockingSocket() throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    defer { close(listener) }
+    let transport = try TSocketTransport(hostname: "127.0.0.1", port: port, connectTimeout: 5)
+    XCTAssertEqual(fcntl(transport.socketDescriptor, F_GETFL) & O_NONBLOCK, 0)
+  }
+
+  func testCallsAreSentWithoutDelay() throws {
+    for timeout in [0, 5] as [TimeInterval] {
+      let (listener, port) = try listenOnLoopback(AF_INET)
+      defer { close(listener) }
+      let transport = try TSocketTransport(hostname: "127.0.0.1", port: port,
+                                           connectTimeout: timeout)
+      XCTAssertTrue(sendsWithoutDelay(transport.socketDescriptor))
+    }
+  }
+
+  func testConnectGoesOnAfterASignal() throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    defer { close(listener) }
+    let waiting = try fillBacklog(port: port)
+    defer { waiting.forEach { close($0) } }
+
+    let signals = SignalSender(to: pthread_self())
+    defer { signals.stop() }
+    let accepted = expectation(description: "accepted")
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+      for _ in waiting.dropLast() {
+        close(accept(listener, nil, nil))
+      }
+      accepted.fulfill()
+    }
+    XCTAssertNoThrow(try TSocketTransport(hostname: "127.0.0.1", port: port))
+    wait(for: [accepted], timeout: 5)
   }
 
   func testConnectRejectsAPortOutOfRange() throws {
@@ -188,6 +271,65 @@ class TSocketTransportTests: XCTestCase {
       assertCode(of: $0, is: .notOpen)
     }
   }
+}
+
+/// Sends a signal to a thread every 50 ms until stop(). The signal does nothing
+/// but interrupt the system call that the thread is waiting in.
+private class SignalSender {
+  private let timer = DispatchSource.makeTimerSource()
+
+  init(to thread: pthread_t) {
+    signal(SIGUSR1) { _ in }
+    siginterrupt(SIGUSR1, 1)
+    timer.setEventHandler { pthread_kill(thread, SIGUSR1) }
+    timer.schedule(deadline: .now() + 0.05, repeating: 0.05)
+    timer.resume()
+  }
+
+  func stop() {
+    timer.cancel()
+  }
+}
+
+/// Connects to `port` until the listening socket takes no more connections, and
+/// returns the sockets. The next connect waits until some are accepted.
+private func fillBacklog(port: Int) throws -> [Int32] {
+  var waiting = [Int32]()
+  while waiting.count < 200 {
+    let fd = connectToLoopback(port: port, blocking: false)
+    waiting.append(fd)
+    var event = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+    if poll(&event, 1, 100) == 0 {
+      return waiting
+    }
+  }
+  waiting.forEach { close($0) }
+  throw XCTSkip("The listening socket takes any number of connections here")
+}
+
+/// Connects a new socket to `port` of the IPv4 loopback address.
+func connectToLoopback(port: Int, blocking: Bool = true) -> Int32 {
+  #if os(Linux)
+  let fd = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+  #else
+  let fd = socket(AF_INET, SOCK_STREAM, 0)
+  #endif
+  if !blocking {
+    _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+  }
+  var address = sockaddr_in()
+  #if !os(Linux)
+  address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+  #endif
+  address.sin_family = sa_family_t(AF_INET)
+  address.sin_port = in_port_t(port).bigEndian
+  address.sin_addr.s_addr = inet_addr("127.0.0.1")
+  _ = withUnsafePointer(to: &address) {
+    $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+      connect(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+    }
+  }
+  return fd
 }
 
 /// Checks that `error` is a TTransportError with `code`.

@@ -40,6 +40,7 @@ private struct Sys {
   #if os(Linux)
   static let read = Glibc.read
   static let close = Glibc.close
+  static let connect = Glibc.connect
 
   /// Glibc.write, but once the peer has closed the connection it only fails with
   /// EPIPE. The original also raises SIGPIPE then, which ends the process.
@@ -50,6 +51,7 @@ private struct Sys {
   static let read = Darwin.read
   static let write = Darwin.write
   static let close = Darwin.close
+  static let connect = Darwin.connect
   #endif
 }
 
@@ -140,6 +142,15 @@ public class TSocketTransport : TTransport {
   /// The socket, or -1 once the transport is closed.
   public var socketDescriptor: Int32
 
+  /// The most seconds that a read or a write waits for the peer. After that it
+  /// throws timedOut and closes the transport: the answer may still come, and the
+  /// next call would take it for its own. 0, the default, sets no limit.
+  public var timeout: TimeInterval = 0 {
+    didSet {
+      TSocketTransport.setTimeout(timeout, on: socketDescriptor)
+    }
+  }
+
   /// Initialize from an already set up socketDescriptor.
   /// Expects socket that's already bound/connected (i.e. from listening)
   ///
@@ -151,7 +162,11 @@ public class TSocketTransport : TTransport {
   
   /// Connects to the first address of `hostname` that accepts the
   /// connection, over IPv6 or IPv4.
-  public convenience init(hostname: String, port: Int) throws {
+  ///
+  /// - parameter connectTimeout: the most seconds to wait for each address. 0,
+  ///                             the default, leaves the limit to the system
+  public convenience init(hostname: String, port: Int,
+                          connectTimeout: TimeInterval = 0) throws {
     guard port >= 0 && port <= 65535 else {
       throw TTransportError(error: .notOpen, message: "Invalid port: \(port)")
     }
@@ -176,13 +191,12 @@ public class TSocketTransport : TTransport {
     while let address = next?.pointee, sock < 0 {
       let candidate = socket(address.ai_family, address.ai_socktype, address.ai_protocol)
       TSocketTransport.sendWithoutDelay(on: candidate)
-      if candidate >= 0 && connect(candidate, address.ai_addr, address.ai_addrlen) == 0 {
+      code = candidate >= 0
+        ? TSocketTransport.connect(candidate, address, timeout: connectTimeout) : errno
+      if code == 0 {
         sock = candidate
-      } else {
-        code = errno
-        if candidate >= 0 {
-          _ = Sys.close(candidate)
-        }
+      } else if candidate >= 0 {
+        _ = Sys.close(candidate)
       }
       next = address.ai_next
     }
@@ -193,6 +207,61 @@ public class TSocketTransport : TTransport {
     }
 
     self.init(socketDescriptor: sock)
+  }
+
+  /// Connects `descriptor` and returns 0, or the error if that fails.
+  private static func connect(_ descriptor: Int32, _ address: addrinfo,
+                              timeout: TimeInterval) -> Int32 {
+    let flags = fcntl(descriptor, F_GETFL)
+    if timeout > 0 {
+      _ = fcntl(descriptor, F_SETFL, flags | O_NONBLOCK)
+    }
+    var code = Sys.connect(descriptor, address.ai_addr, address.ai_addrlen) == 0 ? 0 : errno
+    // The connection is still being made. A signal ends only the wait for it.
+    if code == EINPROGRESS || code == EINTR {
+      code = waitForConnection(descriptor, timeout: timeout)
+    }
+    if timeout > 0 {
+      _ = fcntl(descriptor, F_SETFL, flags)
+    }
+    return code
+  }
+
+  private static func waitForConnection(_ descriptor: Int32, timeout: TimeInterval) -> Int32 {
+    let end = ProcessInfo.processInfo.systemUptime + timeout
+    var event = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+    var ready: Int32
+    repeat {
+      let left = (end - ProcessInfo.processInfo.systemUptime) * 1000
+      ready = poll(&event, 1, timeout > 0 ? Int32(max(0, min(left, 1e9)).rounded(.up)) : -1)
+    } while ready < 0 && errno == EINTR
+    guard ready > 0 else {
+      return ready == 0 ? ETIMEDOUT : errno
+    }
+    var code: Int32 = 0
+    var length = socklen_t(MemoryLayout<Int32>.size)
+    getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &length)
+    return code
+  }
+
+  /// Has TCP send what is written to `descriptor` at once, as in the C++ and Java libraries. The
+  /// protocols write value by value. Without this, TCP holds the last ones back until the other
+  /// side confirms the first, which can take 40 ms.
+  static func sendWithoutDelay(on descriptor: Int32) {
+    var on: Int32 = 1
+    setsockopt(descriptor, Int32(IPPROTO_TCP), TCP_NODELAY, &on,
+               socklen_t(MemoryLayout<Int32>.size))
+  }
+
+  /// Limits how long a read or a write on `descriptor` waits. 0 sets no limit.
+  static func setTimeout(_ seconds: TimeInterval, on descriptor: Int32) {
+    // A time of 0 µs would set no limit, so round up.
+    let microseconds = (max(0, min(seconds, 1e9)) * 1e6).rounded(.up)
+    var time = timeval(tv_sec: .init(microseconds / 1e6),
+                       tv_usec: .init(microseconds.truncatingRemainder(dividingBy: 1e6)))
+    let size = socklen_t(MemoryLayout<timeval>.size)
+    setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &time, size)
+    setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &time, size)
   }
 
   public convenience init(path: String) throws {
@@ -210,15 +279,6 @@ public class TSocketTransport : TTransport {
   
   deinit {
     close()
-  }
-
-  /// Has TCP send what is written to `descriptor` at once, as in the C++ and Java libraries. The
-  /// protocols write value by value. Without this, TCP holds the last ones back until the other
-  /// side confirms the first, which can take 40 ms.
-  static func sendWithoutDelay(on descriptor: Int32) {
-    var on: Int32 = 1
-    setsockopt(descriptor, Int32(IPPROTO_TCP), TCP_NODELAY, &on,
-               socklen_t(MemoryLayout<Int32>.size))
   }
 
   public func isOpen() throws -> Bool {
@@ -243,6 +303,7 @@ public class TSocketTransport : TTransport {
       // A read can return less than asked for: ask only for what is missing.
       let chunk = try self.read(size: size - out.count)
       if chunk.isEmpty {
+        close()
         throw TTransportError(error: .endOfFile)
       }
       out.append(chunk)
@@ -265,6 +326,10 @@ public class TSocketTransport : TTransport {
       code = errno
     } while readBytes < 0 && code == EINTR
     guard readBytes >= 0 else {
+      // Without a timeout, EAGAIN is from a non-blocking socket that has no data yet.
+      if timeout > 0 || code != EAGAIN {
+        close()
+      }
       throw TSocketTransport.socketError("read", code)
     }
     return Data(buff[0..<readBytes])
@@ -282,6 +347,7 @@ public class TSocketTransport : TTransport {
         if code == EINTR {
           continue
         }
+        close()
         throw TSocketTransport.socketError("write", code)
       }
       offset += written
