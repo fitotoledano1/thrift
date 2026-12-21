@@ -1,0 +1,105 @@
+name: Swift client against the .NET server (debug)
+
+on:
+  push:
+    branches: ["swift-netstd-debug"]
+
+permissions:
+  contents: read
+
+jobs:
+  netstd-swift:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update -yq
+          sudo apt-get install -y --no-install-recommends bison flex cmake \
+            binutils libc6-dev libcurl4-openssl-dev libedit2 libgcc-13-dev \
+            libncurses-dev libpython3-dev libsqlite3-0 libstdc++-13-dev \
+            libxml2-dev libz3-dev tzdata unzip zlib1g-dev
+
+      - name: Install Swift 6.4.4
+        run: |
+          tarball="swift-6.4.4-RELEASE-ubuntu24.04.tar.gz"
+          curl -fsSL --retry 5 --retry-all-errors -o "$RUNNER_TEMP/$tarball" \
+            "https://download.swift.org/swift-6.4.4-release/ubuntu2404/swift-6.4.4-RELEASE/$tarball"
+          echo "d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/swift"
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP/swift" --strip-components=1
+          echo "$RUNNER_TEMP/swift/usr/bin" >> "$GITHUB_PATH"
+
+      - name: The IPv6 connect test, before and after the fix
+        working-directory: lib/swift
+        run: |
+          cp Sources/TSocketTransport.swift /tmp/TSocketTransport.fixed
+          git show e39f32c36:lib/swift/Sources/TSocketTransport.swift > Sources/TSocketTransport.swift
+          echo "::group::before the fix (expected to fail)"
+          if swift test --filter TSocketTransportTests.testConnectsOverIPv6; then echo "BEFORE: passed"; else echo "BEFORE: failed"; fi
+          echo "::endgroup::"
+          cp /tmp/TSocketTransport.fixed Sources/TSocketTransport.swift
+          echo "::group::after the fix (expected to pass)"
+          swift test --filter TSocketTransportTests && echo "AFTER: passed"
+          echo "::endgroup::"
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: "11.0.x"
+
+      - name: Build the compiler
+        run: |
+          cmake -S compiler/cpp -B "$RUNNER_TEMP/compiler" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+          cmake --build "$RUNNER_TEMP/compiler" -j4 --target thrift-compiler
+          cp "$RUNNER_TEMP/compiler/bin/thrift" compiler/cpp/thrift
+
+      - name: Build the Swift test programs
+        working-directory: test/swift/CrossTests
+        run: |
+          ../../../compiler/cpp/thrift -o Sources/Common --gen swift ../../ThriftTest.thrift
+          swift build --static-swift-stdlib
+          mkdir -p bin
+          cp "$(swift build --static-swift-stdlib --show-bin-path)"/TestServer bin/
+          cp "$(swift build --static-swift-stdlib --show-bin-path)"/TestClient bin/
+
+      - name: Build the .NET test programs
+        working-directory: test/netstd
+        run: dotnet --list-sdks && dotnet build -c Release
+
+      - name: Where the .NET server listens
+        working-directory: test/netstd
+        run: |
+          dotnet run --no-build --project=Server/Server.csproj --configuration=Release --port=9191 > /tmp/netstd-server.log 2>&1 &
+          pid=$!
+          sleep 15
+          ss -ltn | grep -E 'State|9191' || true
+          python3 - <<'PY'
+          import socket
+          for family, host in ((socket.AF_INET, '127.0.0.1'), (socket.AF_INET6, '::1')):
+              s = socket.socket(family)
+              print(host, 'connect_ex ->', s.connect_ex((host, 9191)))
+              s.close()
+          PY
+          kill $pid || true
+          cat /tmp/netstd-server.log
+
+      - name: Run the .NET server against the Swift client repeatedly
+        run: |
+          failed=0
+          for i in 1 2 3 4 5 6; do
+            echo "::group::iteration $i"
+            rm -rf test/log
+            if ! python3 test/test.py --retry-count 0 --server netstd --client swift; then
+              failed=1
+              for f in test/log/*swift*client.log; do
+                echo "===== $f"
+                tail -c 3000 "$f"
+              done
+            fi
+            echo "::endgroup::"
+          done
+          exit $failed
