@@ -211,9 +211,12 @@ public:
   string argument_list(t_struct* tstruct, string protocol_name, bool is_internal);
   string type_to_enum(t_type* ttype, bool qualified=false);
   string maybe_escape_identifier(const string& identifier);
+  string argument_label(t_field* tfield);
+  string parameter(t_field* tfield, t_struct* tstruct);
+  string parameter_value(t_field* tfield, t_struct* tstruct);
   void populate_reserved_words();
   /** Swift 3 specific */
-  string enum_case_name(t_enum_value* tenum_case, bool declaration);
+  string enum_case_name(t_enum_value* tenum_case);
   void function_docstring(ostream& out, t_function* tfunction);
   void async_function_docstring(ostream& out, t_function* tfunction);
   void generate_docstring(ostream& out, string& doc);
@@ -306,10 +309,11 @@ private:
    * Inside a struct's own extension its members shadow types of the same name:
    * in "1: delegate delegate", the expression delegate.read(from:) finds the
    * property, not the type. Tells whether any identifier in a type expression
-   * is the name of a member of tstruct.
+   * is the name of a member of tstruct, or of one that every struct has.
    */
   bool type_shadowed_by_member(const string& type_expr, t_struct* tstruct) {
-    std::set<string> members;
+    std::set<string> members
+        = {"description", "fieldIds", "hash", "read", "structName", "thriftType", "write"};
     const vector<t_field*>& fields = tstruct->get_members();
     for (vector<t_field*>::const_iterator f_iter = fields.begin(); f_iter != fields.end();
          ++f_iter) {
@@ -389,6 +393,12 @@ private:
   string value_type_name(t_type* type, t_struct* scope) {
     string name = type_name(type);
     return scope != nullptr && type_shadowed_by_member(name, scope) ? "" : name;
+  }
+
+  /** Whether Swift finds a member of a union only without the name of the union in front. */
+  bool needs_implicit_type(t_field* member) {
+    const string& name = member->get_name();
+    return name == "Type" || name == "Protocol" || name == "init";
   }
 
   string constants_declarations_;
@@ -533,7 +543,7 @@ void t_swift_generator::close_generator() {
  * @param ttypedef The type definition
  */
 void t_swift_generator::generate_typedef(t_typedef* ttypedef) {
-  f_decl_ << indent() << "public typealias " << ttypedef->get_symbolic()
+  f_decl_ << indent() << "public typealias " << maybe_escape_identifier(ttypedef->get_symbolic())
           << " = " << type_name(ttypedef->get_type()) << '\n';
   f_decl_ << '\n';
 }
@@ -551,7 +561,8 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
     generate_old_enum(tenum);
     return;
   }
-  f_decl_ << indent() << "public enum " << tenum->get_name() << " : TEnum";
+  string name = type_name(tenum);
+  f_decl_ << indent() << "public enum " << name << " : TEnum";
   block_open(f_decl_);
 
   vector<t_enum_value*> constants = tenum->get_constants();
@@ -560,7 +571,7 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   bool has_unknown_case = safe_enums_ || constants.empty();
 
   for (c_iter = constants.begin(); c_iter != constants.end(); ++c_iter) {
-    f_decl_ << indent() << "case " << enum_case_name((*c_iter), true) << '\n';
+    f_decl_ << indent() << "case " << enum_case_name(*c_iter) << '\n';
   }
 
   // unknown associated value case for safety and similar behavior to other languages
@@ -570,11 +581,10 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   f_decl_ << '\n';
 
   // TSerializable read(from:)
-  f_decl_ << indent() << "public static func read(from proto: TProtocol) throws -> "
-          << tenum->get_name();
+  f_decl_ << indent() << "public static func read(from proto: TProtocol) throws -> " << name;
   block_open(f_decl_);
   f_decl_ << indent() << "let raw: Int32 = try proto.read()" << '\n';
-  f_decl_ << indent() << "let new = " << tenum->get_name() << "(rawValue: raw)" << '\n';
+  f_decl_ << indent() << "let new = " << name << "(rawValue: raw)" << '\n';
 
   f_decl_ << indent() << "if let unwrapped = new {" << '\n';
   indent_up();
@@ -584,7 +594,7 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   indent_up();
   f_decl_ << indent() << "throw TProtocolError(error: .invalidData," << '\n';
   f_decl_ << indent() << "                     message: \"Invalid enum value (\\(raw)) for \\("
-          << tenum->get_name() << ".self)\")" << '\n';
+          << name << ".self)\")" << '\n';
   indent_down();
   f_decl_ << indent() << "}" << '\n';
   block_close(f_decl_);
@@ -595,7 +605,7 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   block_open(f_decl_);
 
   f_decl_ << indent() << "self = ."
-          << (constants.empty() ? "unknown(0)" : enum_case_name(constants.front(), false)) << '\n';
+          << (constants.empty() ? "unknown(0)" : enum_case_name(constants.front())) << '\n';
   block_close(f_decl_);
   f_decl_ << '\n';
 
@@ -604,8 +614,8 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   block_open(f_decl_);
   f_decl_ << indent() << "switch self {" << '\n';
   for (c_iter = constants.begin(); c_iter != constants.end(); ++c_iter) {
-    f_decl_ << indent() << "case ." << enum_case_name((*c_iter), true)
-            << ": return " << (*c_iter)->get_value() << '\n';
+    f_decl_ << indent() << "case ." << enum_case_name(*c_iter) << ": return "
+            << (*c_iter)->get_value() << '\n';
   }
   if (has_unknown_case) {
     f_decl_ << indent() << "case .unknown(let value): return value" << '\n';
@@ -619,8 +629,8 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   block_open(f_decl_);
   f_decl_ << indent() << "switch rawValue {" << '\n';;
   for (c_iter = constants.begin(); c_iter != constants.end(); ++c_iter) {
-    f_decl_ << indent() << "case " << (*c_iter)->get_value()
-            << ": self = ." << enum_case_name((*c_iter), true) << '\n';
+    f_decl_ << indent() << "case " << (*c_iter)->get_value() << ": self = ."
+            << enum_case_name(*c_iter) << '\n';
   }
   if (!has_unknown_case) {
     f_decl_ << indent() << "default: return nil" << '\n';
@@ -684,14 +694,11 @@ void t_swift_generator::generate_old_enum(t_enum* tenum) {
   f_impl_ << '\n';
 }
 
-string t_swift_generator::enum_case_name(t_enum_value* tenum_case, bool declaration) {
+string t_swift_generator::enum_case_name(t_enum_value* tenum_case) {
   string name = tenum_case->get_name();
   // force to lowercase for Swift style, maybe escape if its a keyword
   std::transform(name.begin(), name.end(), name.begin(), ::tolower);
-  if (declaration) {
-    name = maybe_escape_identifier(name);
-  }
-  return name;
+  return maybe_escape_identifier(name);
 }
 
 /**
@@ -718,9 +725,8 @@ void t_swift_generator::generate_consts(vector<t_const*> consts) {
                       << '\n' << '\n';
       continue;
     }
-    const_interface << "public let " << capitalize((*c_iter)->get_name()) << " : "
-                    << type_name(type) << " = "
-                    << value.str() << '\n' << '\n';
+    const_interface << "public let " << maybe_escape_identifier(capitalize((*c_iter)->get_name()))
+                    << " : " << type_name(type) << " = " << value.str() << '\n' << '\n';
   }
 
   // this gets spit into the header file in ::close_generator
@@ -812,7 +818,7 @@ void t_swift_generator::generate_swift_struct(ostream& out,
     // A union is a Swift enum, a value type: one that contains itself, directly
     // or through other unions, needs "indirect" to have a finite size.
     out << indent() << "public " << (union_is_recursive(tstruct) ? "indirect " : "") << "enum "
-        << tstruct->get_name();
+        << type_name(tstruct);
     block_open(out);
     for (m_iter = members.begin(); m_iter != members.end(); ++m_iter) {
       out << '\n';
@@ -827,7 +833,7 @@ void t_swift_generator::generate_swift_struct(ostream& out,
 
     string visibility = is_private ? (gen_cocoa_ ? "private" : "fileprivate") : "public";
 
-    out << indent() << visibility << " final class " << tstruct->get_name();
+    out << indent() << visibility << " final class " << type_name(tstruct);
 
     if (tstruct->is_xception()) {
       out << " : Swift.Error"; // Error seems to be a common exception name in thrift
@@ -944,8 +950,8 @@ void t_swift_generator::generate_swift_struct_init(ostream& out,
       else {
         out << ", ";
       }
-      out << (*m_iter)->get_name() << ": "
-          << maybe_escape_identifier(type_name((*m_iter)->get_type(), field_is_optional(*m_iter)));
+      out << (gen_cocoa_ ? (*m_iter)->get_name() : parameter(*m_iter, tstruct)) << ": "
+          << type_name((*m_iter)->get_type(), field_is_optional(*m_iter));
       // Only one of the initializers, so that a call always fits one of them.
       if (!all && !is_private && !gen_cocoa_) {
         string default_value = idl_default_value(*m_iter, tstruct);
@@ -964,7 +970,7 @@ void t_swift_generator::generate_swift_struct_init(ostream& out,
       should_set = should_set || !field_is_optional((*m_iter));
       if (should_set) {
         out << indent() << "self." << maybe_escape_identifier((*m_iter)->get_name()) << " = "
-            << maybe_escape_identifier((*m_iter)->get_name()) << '\n';
+            << parameter_value(*m_iter, tstruct) << '\n';
       }
     } else {
       /** legacy Swift2/Cocoa */
@@ -992,7 +998,7 @@ void t_swift_generator::generate_swift_struct_hashable_extension(ostream& out,
                                                                  bool is_private) {
 
   string visibility = is_private ? (gen_cocoa_ ? "private" : "fileprivate") : "public";
-  indent(out) << "extension " << tstruct->get_name() << " : Hashable";
+  indent(out) << "extension " << type_name(tstruct) << " : Hashable";
   block_open(out);
   out << '\n';
   indent(out) << visibility << " func hash(into hasher: inout Hasher)";
@@ -1011,7 +1017,8 @@ void t_swift_generator::generate_swift_struct_hashable_extension(ostream& out,
       indent(out) << "switch self {" << '\n';
       for (m_iter = members.begin(); m_iter != members.end(); m_iter++) {
         t_field *tfield = *m_iter;
-        indent(out) << "case ." << tfield->get_name() << "(let val): hasher.combine(val)" << '\n';
+        indent(out) << "case ." << maybe_escape_identifier(tfield->get_name())
+                    << "(let val): hasher.combine(val)" << '\n';
       }
       indent(out) << "}" << '\n' << '\n';
     }
@@ -1063,9 +1070,9 @@ void t_swift_generator::generate_swift_struct_equatable_extension(ostream& out,
       indent(out) << "switch (lhs, rhs) {" << '\n';
       for (m_iter = members.begin(); m_iter != members.end(); ++m_iter) {
         t_field* tfield = *m_iter;
-        indent(out) << "case (." << tfield->get_name() << "(let lval), ."
-                    << tfield->get_name() << "(let rval)): return lval == rval"
-                    << '\n';
+        indent(out) << "case (." << maybe_escape_identifier(tfield->get_name()) << "(let lval), ."
+                    << maybe_escape_identifier(tfield->get_name())
+                    << "(let rval)): return lval == rval" << '\n';
       }
       indent(out) << "default: return false" << '\n';
       indent(out) << "}" << '\n';
@@ -1122,7 +1129,7 @@ void t_swift_generator::generate_swift_struct_thrift_extension(ostream& out,
                                                                bool is_result,
                                                                bool is_private) {
 
-  indent(out) << "extension " << tstruct->get_name() << " : TStruct";
+  indent(out) << "extension " << type_name(tstruct) << " : TStruct";
 
   block_open(out);
 
@@ -1174,14 +1181,13 @@ void t_swift_generator::generate_swift_struct_thrift_extension(ostream& out,
 }
 
 void t_swift_generator::generate_swift_union_reader(ostream& out, t_struct* tstruct) {
-  indent(out) << "public static func read(from proto: TProtocol) throws -> "
-              << tstruct->get_name();
+  indent(out) << "public static func read(from proto: TProtocol) throws -> " << type_name(tstruct);
   block_open(out);
   indent(out) << "try proto.incrementRecursionDepth()" << '\n';
   indent(out) << "defer { proto.decrementRecursionDepth() }" << '\n';
   indent(out) << "_ = try proto.readStructBegin()" << '\n';
 
-  indent(out) << "var ret: " << tstruct->get_name() << "?";
+  indent(out) << "var ret: " << type_name(tstruct) << "?";
   out << '\n';
   indent(out) << "fields: while true";
   block_open(out);
@@ -1227,12 +1233,14 @@ void t_swift_generator::generate_swift_union_reader(ostream& out, t_struct* tstr
     }
 
     // Cases shadow types of the same name inside the union's own extension:
-    // name them implicitly then, from the type of "ret" and of the payload.
+    // name them implicitly then, from the type of "ret" and of the payload. Swift
+    // does not find a case like Type after the name of the union either.
     string payload_type = type_name((*f_iter)->get_type(), false, false);
-    indent(out) << padding << "ret = "
-                << (type_shadowed_by_member(tstruct->get_name(), tstruct) ? ""
-                                                                          : tstruct->get_name())
-                << "." << (*f_iter)->get_name() << "(val: " << "try "
+    string member = (*f_iter)->get_name();
+    bool implicit = type_shadowed_by_member(tstruct->get_name(), tstruct)
+                    || needs_implicit_type(*f_iter);
+    indent(out) << padding << "ret = " << (implicit ? "" : type_name(tstruct)) << "."
+                << maybe_escape_identifier(member) << "(val: try "
                 << (type_shadowed_by_member(payload_type, tstruct) ? "" : payload_type)
                 << ".read(from: proto))" << '\n';
   }
@@ -1276,7 +1284,7 @@ void t_swift_generator::generate_swift_struct_reader(ostream& out,
     string visibility = is_private ? "fileprivate" : "public";
 
     indent(out) << visibility << " static func read(from proto: TProtocol) throws -> "
-               << tstruct->get_name();
+                << type_name(tstruct);
 
     block_open(out);
     indent(out) << "try proto.incrementRecursionDepth()" << '\n';
@@ -1380,10 +1388,10 @@ void t_swift_generator::generate_swift_struct_reader(ostream& out,
 
     indent(out) << "return "
                 << (type_shadowed_by_member(tstruct->get_name(), tstruct) ? "Self"
-                                                                          : tstruct->get_name())
+                                                                          : type_name(tstruct))
                 << "(";
     for (f_iter = fields.begin(); f_iter != fields.end();) {
-      out << (*f_iter)->get_name() << ": " << reader_local_name(*f_iter);
+      out << argument_label(*f_iter) << ": " << reader_local_name(*f_iter);
       string default_value = reader_default_value(*f_iter, tstruct);
       if (!default_value.empty()) {
         out << " ?? " << default_value;
@@ -1595,7 +1603,7 @@ void t_swift_generator::generate_swift_struct_printable_extension(ostream& out, 
   const vector<t_field*>& fields = tstruct->get_members();
   vector<t_field*>::const_iterator f_iter;
 
-  indent(out) << "extension " << tstruct->get_name() << " : "
+  indent(out) << "extension " << type_name(tstruct) << " : "
               << (debug_descriptions_ ? "CustomDebugStringConvertible" : "CustomStringConvertible");
 
   block_open(out);
@@ -1619,8 +1627,8 @@ void t_swift_generator::generate_swift_struct_printable_extension(ostream& out, 
       out << ".\"" << '\n';
       indent(out) << "switch self {" << '\n';
       for (f_iter = fields.begin(); f_iter != fields.end();f_iter++) {
-        indent(out) << "case ." << (*f_iter)->get_name() << "(let val): "
-                    << "desc += \"" << (*f_iter)->get_name() << "(val: \\(val))\""
+        indent(out) << "case ." << maybe_escape_identifier((*f_iter)->get_name())
+                    << "(let val): " << "desc += \"" << (*f_iter)->get_name() << "(val: \\(val))\""
                     << '\n';
       }
       indent(out) << "}" << '\n';
@@ -1759,10 +1767,10 @@ void t_swift_generator::generate_swift_service_protocol(ostream& out, t_service*
     string doc = tservice->get_doc();
     generate_docstring(out, doc);
 
-    indent(out) << "public protocol " << tservice->get_name();
+    indent(out) << "public protocol " << type_name(tservice);
     t_service* parent = tservice->get_extends();
     if (parent != nullptr) {
-      out << " : " << parent->get_name();
+      out << " : " << type_name(parent);
     }
     block_open(out);
     out << '\n';
@@ -1929,11 +1937,11 @@ void t_swift_generator::generate_swift_service_server(ostream& out, t_service* t
     out << '\n';
     out << indent() << handlers_visibility()
         << "typealias ProcessorHandlerDictionary = " << "[String: (Int32, TProtocol, TProtocol, "
-        << tservice->get_name() << ") throws -> Void]" << '\n'
+        << type_name(tservice) << ") throws -> Void]" << '\n'
         << '\n'
-        << indent() << "public var service: " << tservice->get_name() << '\n'
+        << indent() << "public var service: " << type_name(tservice) << '\n'
         << '\n'
-        << indent() << "public required init(service: " << tservice->get_name() << ")";
+        << indent() << "public required init(service: " << type_name(tservice) << ")";
   } else {
     indent(out) << "public class " << tservice->get_name() << "Processor : NSObject /* "
                 << tservice->get_name() << " */";
@@ -2002,7 +2010,7 @@ void t_swift_generator::generate_swift_service_client_send_function_implementati
 
     for (f_iter = fields.begin(); f_iter != fields.end();) {
       t_field *tfield = (*f_iter);
-      out << tfield->get_name() << ": " << tfield->get_name();
+      out << argument_label(tfield) << ": " << parameter_value(tfield, arg_struct);
       if (++f_iter != fields.end()) {
         out << ", ";
       }
@@ -2101,9 +2109,10 @@ void t_swift_generator::generate_swift_service_client_recv_function_implementati
     vector<t_field*>::const_iterator x_iter;
 
     for (x_iter = xceptions.begin(); x_iter != xceptions.end(); ++x_iter) {
-      indent(out) << "if let " << (*x_iter)->get_name() << " = result." << (*x_iter)->get_name();
+      string name = maybe_escape_identifier((*x_iter)->get_name());
+      indent(out) << "if let " << name << " = result." << name;
       block_open(out);
-      indent(out) << "throw " << (*x_iter)->get_name() << '\n';
+      indent(out) << "throw " << name << '\n';
       block_close(out);
     }
 
@@ -2189,7 +2198,7 @@ void t_swift_generator::generate_swift_service_client_send_function_invocation(o
   vector<t_field*>::const_iterator f_iter;
 
   for (f_iter = fields.begin(); f_iter != fields.end();) {
-    out << (*f_iter)->get_name() << ": " << (*f_iter)->get_name();
+    out << argument_label(*f_iter) << ": " << parameter_value(*f_iter, arg_struct);
     if (++f_iter != fields.end()) {
       out << ", ";
     }
@@ -2218,7 +2227,7 @@ void t_swift_generator::generate_swift_service_client_send_async_function_invoca
   }
 
   for (f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
-    out << ", " << (*f_iter)->get_name() << ": " << (*f_iter)->get_name();
+    out << ", " << argument_label(*f_iter) << ": " << parameter_value(*f_iter, arg_struct);
   }
 
   out << ")" << '\n';
@@ -2233,7 +2242,7 @@ void t_swift_generator::generate_swift_service_client_implementation(ostream& ou
                                                                      t_service* tservice) {
 
   string name = tservice->get_name() + "Client";
-  indent(out) << "extension " << name << " : " << tservice->get_name();
+  indent(out) << "extension " << name << " : " << type_name(tservice);
   block_open(out);
   out << '\n';
 
@@ -2494,7 +2503,10 @@ void t_swift_generator::generate_old_swift_service_client_async_implementation(o
  * from the message.
  */
 string t_swift_generator::handler_call(t_function* tfunction) {
-  string call = "handler." + (gen_cocoa_ ? function_name(tfunction) : tfunction->get_name()) + "(";
+  string call
+      = "handler."
+        + (gen_cocoa_ ? function_name(tfunction) : maybe_escape_identifier(tfunction->get_name()))
+        + "(";
   const vector<t_field*>& fields = tfunction->get_arglist()->get_members();
   for (vector<t_field*>::const_iterator f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
     string name = (*f_iter)->get_name();
@@ -2502,9 +2514,9 @@ string t_swift_generator::handler_call(t_function* tfunction) {
       call += ", ";
     }
     if (!gen_cocoa_ || f_iter != fields.begin()) {
-      call += name + ": ";
+      call += argument_label(*f_iter) + ": ";
     }
-    call += "args." + name;
+    call += "args." + maybe_escape_identifier(name);
   }
   return call + ")";
 }
@@ -2616,15 +2628,8 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
 
       if (!gen_cocoa_) {
         for (x_iter = xfields.begin(); x_iter != xfields.end(); ++x_iter) {
-          indent(out) << "catch let error as ";
-
-          t_program* program = (*x_iter)->get_type()->get_program();
-          if ((*x_iter)->get_type()->get_name() == "Error" && namespaced_ && program != program_) {
-            out << get_real_swift_module(program) << ".";
-          }
-          out << (*x_iter)->get_type()->get_name();
-
-          out << " { result." << (*x_iter)->get_name() << " = error }" << '\n';
+          indent(out) << "catch let error as " << type_name((*x_iter)->get_type()) << " { result."
+                      << maybe_escape_identifier((*x_iter)->get_name()) << " = error }" << '\n';
         }
 
         generate_undeclared_error_clause(out, tfunction);
@@ -2761,7 +2766,7 @@ string t_swift_generator::type_name(t_type* ttype, bool is_optional, bool is_for
     result += "TList<" + type_name(list->get_elem_type()) + ">";
   }
   else {
-    result += qualified_name(ttype, ttype->get_name());
+    result += qualified_name(ttype, maybe_escape_identifier(ttype->get_name()));
   }
 
   if (is_optional) {
@@ -2920,7 +2925,7 @@ void t_swift_generator::render_const_value(ostream& out,
     } else {
       t_enum_value* enum_value
           = ((t_enum*)type)->get_constant_by_name(value->get_identifier_name());
-      out << name << "." << enum_case_name(enum_value, false);
+      out << name << "." << enum_case_name(enum_value);
     }
   } else if (type->is_struct() || type->is_xception()) {
 
@@ -2935,7 +2940,8 @@ void t_swift_generator::render_const_value(ostream& out,
         throw "constant error: a value of union " + type->get_name() + " needs exactly one field";
       }
       t_field* member = ((t_struct*)type)->get_field_by_name(val.begin()->first->get_string());
-      out << name << "." << member->get_name() << "(val: ";
+      out << (needs_implicit_type(member) ? "" : name) << "."
+          << maybe_escape_identifier(member->get_name()) << "(val: ";
       render_const_value(out, member->get_type(), val.begin()->second, scope);
       out << ")";
       return;
@@ -2980,7 +2986,7 @@ void t_swift_generator::render_const_value(ostream& out,
         out << ", ";
       }
       first = false;
-      out << tfield->get_name() << ": ";
+      out << argument_label(tfield) << ": ";
 
       if (field_value) {
         render_const_value(out, tfield->get_type(), field_value, scope);
@@ -3196,7 +3202,7 @@ void t_swift_generator::render_default_value(ostream& out,
     t_enum* tenum = (t_enum*)type;
     t_enum_value* zero = tenum->get_constant_by_value(0);
     if (zero != nullptr) {
-      out << "." << enum_case_name(zero, false);
+      out << "." << enum_case_name(zero);
     } else {
       out << ".init()";
     }
@@ -3227,7 +3233,7 @@ void t_swift_generator::render_default_value(ostream& out,
         out << ", ";
       }
       first = false;
-      out << (*f_iter)->get_name() << ": ";
+      out << argument_label(*f_iter) << ": ";
       render_default_value(out, (*f_iter)->get_type(), in_progress);
     }
     out << ")";
@@ -3278,7 +3284,9 @@ string t_swift_generator::declare_property(t_field* tfield, bool is_private, t_s
  */
 string t_swift_generator::function_signature(t_function* tfunction) {
 
-  string result = "func " + (gen_cocoa_ ? function_name(tfunction) : tfunction->get_name());
+  string result
+      = "func "
+        + (gen_cocoa_ ? function_name(tfunction) : maybe_escape_identifier(tfunction->get_name()));
 
   result += "(" + argument_list(tfunction->get_arglist(), "", false) + ") throws"; /// argsreview
 
@@ -3403,7 +3411,9 @@ void t_swift_generator::async_function_docstring(ostream& out, t_function* tfunc
 string t_swift_generator::async_function_signature(t_function* tfunction) {
   t_type* ttype = tfunction->get_returntype();
   t_struct* targlist = tfunction->get_arglist();
-  string result = "func " + (gen_cocoa_ ? function_name(tfunction) : tfunction->get_name());
+  string result
+      = "func "
+        + (gen_cocoa_ ? function_name(tfunction) : maybe_escape_identifier(tfunction->get_name()));
 
   if (!gen_cocoa_) {
     string response_string = "(Result<";
@@ -3475,7 +3485,7 @@ string t_swift_generator::argument_list(t_struct* tstruct, string protocol_name,
     if (!gen_cocoa_) {
       // optional args not usually permitted for some reason, even though dynamic langs handle it
       // use annotation "swift.nullable" to achieve
-      result += arg->get_name() + ": " + type_name(arg->get_type(), field_is_optional(arg));
+      result += parameter(arg, tstruct) + ": " + type_name(arg->get_type(), field_is_optional(arg));
     } else {
       result += arg->get_name() + ": " + type_name(arg->get_type());
     }
@@ -3499,9 +3509,11 @@ void t_swift_generator::populate_reserved_words() {
     swift_reserved_words_.insert("__FUNCTION__");
     swift_reserved_words_.insert("__LINE__");
     swift_reserved_words_.insert("Any");
+    swift_reserved_words_.insert("any");
     swift_reserved_words_.insert("as");
     swift_reserved_words_.insert("associatedtype");
     swift_reserved_words_.insert("associativity");
+    swift_reserved_words_.insert("await");
     swift_reserved_words_.insert("break");
     swift_reserved_words_.insert("case");
     swift_reserved_words_.insert("catch");
@@ -3515,6 +3527,7 @@ void t_swift_generator::populate_reserved_words() {
     swift_reserved_words_.insert("do");
     swift_reserved_words_.insert("dynamic");
     swift_reserved_words_.insert("dynamicType");
+    swift_reserved_words_.insert("each");
     swift_reserved_words_.insert("else");
     swift_reserved_words_.insert("enum");
     swift_reserved_words_.insert("extension");
@@ -3541,6 +3554,7 @@ void t_swift_generator::populate_reserved_words() {
     swift_reserved_words_.insert("mutating");
     swift_reserved_words_.insert("nil");
     swift_reserved_words_.insert("none");
+    swift_reserved_words_.insert("nonisolated");
     swift_reserved_words_.insert("nonmutating");
     swift_reserved_words_.insert("open");
     swift_reserved_words_.insert("operator");
@@ -3548,6 +3562,7 @@ void t_swift_generator::populate_reserved_words() {
     swift_reserved_words_.insert("override");
     swift_reserved_words_.insert("postfix");
     swift_reserved_words_.insert("precedence");
+    swift_reserved_words_.insert("precedencegroup");
     swift_reserved_words_.insert("prefix");
     swift_reserved_words_.insert("private");
     swift_reserved_words_.insert("protocol");
@@ -3560,7 +3575,9 @@ void t_swift_generator::populate_reserved_words() {
     swift_reserved_words_.insert("right");
     swift_reserved_words_.insert("self");
     swift_reserved_words_.insert("Self");
+    swift_reserved_words_.insert("sending");
     swift_reserved_words_.insert("set");
+    swift_reserved_words_.insert("some");
     swift_reserved_words_.insert("static");
     swift_reserved_words_.insert("struct");
     swift_reserved_words_.insert("subscript");
@@ -3605,6 +3622,39 @@ void t_swift_generator::populate_reserved_words() {
     swift_reserved_words_.insert("typealias");
     swift_reserved_words_.insert("where");
   }
+}
+
+/**
+ * The label of a field in a call. Only inout needs backticks there, and Swift
+ * warns about others.
+ */
+string t_swift_generator::argument_label(t_field* tfield) {
+  return tfield->get_name() == "inout" ? "`inout`" : tfield->get_name();
+}
+
+/**
+ * The declaration of a parameter for a field, without its type. Its label is the
+ * name of the field.
+ */
+string t_swift_generator::parameter(t_field* tfield, t_struct* tstruct) {
+  string label = maybe_escape_identifier(tfield->get_name());
+  string name = parameter_value(tfield, tstruct);
+  return name == label ? label : label + " " + name;
+}
+
+/**
+ * The name of a parameter for a field inside the function: the name of the
+ * field, unless the function itself uses that name.
+ */
+string t_swift_generator::parameter_value(t_field* tfield, t_struct* tstruct) {
+  string name = tfield->get_name();
+  if (name != "self") {
+    return maybe_escape_identifier(name);
+  }
+  do {
+    name = "_" + name;
+  } while (tstruct->get_field_by_name(name) != nullptr);
+  return name;
 }
 
 string t_swift_generator::maybe_escape_identifier(const string& identifier) {

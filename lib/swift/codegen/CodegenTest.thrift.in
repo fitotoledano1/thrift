@@ -198,3 +198,53 @@ struct EnumFields {
   1: NoValues noValue,
   2: ZeroLast zeroLast
 }
+
+// Names that are keywords in Swift
+
+enum repeat {
+  return,
+  self,
+  init,
+  none
+}
+
+typedef repeat while
+
+struct class {
+  1: i32 return,
+  2: optional string self,
+  3: required i32 init,
+  4: i32 Type,
+  5: i32 inout,
+  6: i32 let,
+  7: i32 await,
+  8: i32 Self = 8,
+  9: optional while func = repeat.self
+}
+
+union switch {
+  1: i32 return,
+  2: string self,
+  3: class init,
+  4: while case,
+  5: i32 Type,
+  6: i32 Protocol
+}
+
+exception throw {
+  1: string default
+}
+
+const i32 self = 1
+const class protocol = {"init": 1, "inout": 2}
+const list<switch> any = [{"self": "x"}, {"init": {"init": 3}}, {"Type": 5}, {"Protocol": 6}]
+
+service protocol {
+  class return(1: class self, 2: switch inout) throws (1: throw in, 2: CodegenTestBase.BaseError self),
+  i32 init(1: i32 init, 2: while let),
+  oneway void repeat(1: i32 self)
+}
+
+service import extends protocol {
+  void Type(1: i32 var)
+}
