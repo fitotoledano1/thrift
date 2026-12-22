@@ -261,6 +261,9 @@ public class TCompactProtocol: TProtocol {
   
   public func readMessageBegin() throws -> (String, TMessageType, Int32) {
     budget.beginMessage(in: self)
+    // An error may have ended the last message inside of its structs.
+    lastField = []
+    booleanValue = nil
     let protocolId: UInt8 = try read()
     
     if protocolId != TCompactProtocol.protocolID {
@@ -300,8 +303,7 @@ public class TCompactProtocol: TProtocol {
   }
   
   public func readStructEnd() throws {
-    lastFieldId = lastField.last ?? 0
-    lastField.removeLast()
+    lastFieldId = lastField.popLast() ?? 0
   }
   
   public func readFieldBegin() throws -> (String, TType, Int32) {
@@ -463,6 +465,8 @@ public class TCompactProtocol: TProtocol {
   public func writeMessageBegin(name: String,
                                 type messageType: TMessageType,
                                 sequenceID: Int32) throws {
+    // An error may have ended the last message before the value of a bool field.
+    boolFieldId = nil
     try writebyteDirect(TCompactProtocol.protocolID)
     let nextByte: UInt8 = (TCompactProtocol.version & TCompactProtocol.versionMask) |
                           (UInt8((UInt32(messageType.rawValue) << UInt32(TCType.typeShiftAmount))) &
@@ -485,8 +489,7 @@ public class TCompactProtocol: TProtocol {
   }
   
   public func writeStructEnd() throws {
-    lastFieldId = lastField.last ?? 0
-    lastField.removeLast()
+    lastFieldId = lastField.popLast() ?? 0
   }
   
   public func writeFieldBegin(name: String,

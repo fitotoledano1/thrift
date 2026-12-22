@@ -136,7 +136,7 @@ class TConfigurationTests: XCTestCase {
       _ = try proto.readMessageBegin()
       assertSizeLimit(try readStruct(from: proto), "\(proto)")
 
-      // It starts again after an error, too.
+      // It starts again after an error, too. TJSONProtocol needs a new message for that.
       transport.clear()
       try writeStruct(strings: 20, to: proto)
       turnAround()

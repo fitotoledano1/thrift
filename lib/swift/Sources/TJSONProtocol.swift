@@ -87,6 +87,10 @@ public class TJSONProtocol: TProtocol {
      was in an undefined state due to dangling/stale/obsolete contexts
      */
     func resetContext() {
+        if (!contextStack.isEmpty()) {
+            // An error has ended the last message: a byte that was read ahead belongs to that one.
+            optionalReader = LookaheadReader(on: self)
+        }
         contextStack.clear()
         currentContext = JSONBaseContext(on: self)
     }

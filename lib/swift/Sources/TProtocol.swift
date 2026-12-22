@@ -122,6 +122,7 @@ public extension TProtocol {
     let (_, type, _) = try readMessageBegin();
     if type == .exception {
       let x = try readException()
+      try readMessageEnd()
       throw x
     }
     return
