@@ -23,6 +23,8 @@
 #include <vector>
 #include <set>
 #include <cctype>
+#include <iomanip>
+#include <limits>
 
 #include <stdlib.h>
 #include <sys/stat.h>
@@ -89,6 +91,16 @@ public:
     }
 
     out_dir_base_ = "gen-swift";
+
+    // Swift source must not contain any other control characters
+    for (char c = 1; c < 0x20; ++c) {
+      if (escape_.find(c) == escape_.end()) {
+        ostringstream escaped;
+        escaped << "\\u{" << std::hex << static_cast<int>(c) << "}";
+        escape_[c] = escaped.str();
+      }
+    }
+    escape_['\x7f'] = "\\u{7f}";
   }
 
   /**
@@ -190,6 +202,8 @@ public:
   string function_signature(t_function* tfunction);
   string async_function_signature(t_function* tfunction);
   string handler_call(t_function* tfunction);
+  string double_literal(double value);
+  string binary_literal(const string& value);
   void generate_undeclared_error_clause(ostream& out, t_function* tfunction);
 
   string argument_list(t_struct* tstruct, string protocol_name, bool is_internal);
@@ -198,7 +212,6 @@ public:
   void populate_reserved_words();
   /** Swift 3 specific */
   string enum_case_name(t_enum_value* tenum_case, bool declaration);
-  string enum_const_name(string enum_identifier);
   void function_docstring(ostream& out, t_function* tfunction);
   void async_function_docstring(ostream& out, t_function* tfunction);
   void generate_docstring(ostream& out, string& doc);
@@ -642,21 +655,6 @@ string t_swift_generator::enum_case_name(t_enum_value* tenum_case, bool declarat
     name = maybe_escape_identifier(name);
   }
   return name;
-}
-
-/**
- * Renders a constant enum value by transforming the value portion to lowercase
- * for Swift style.
- */
-string t_swift_generator::enum_const_name(string enum_identifier) {
-  string::iterator it;
-  for (it = enum_identifier.begin(); it < enum_identifier.end(); ++it) {
-    if ((*it) == '.') {
-      break;
-    }
-  }
-  std::transform(it, enum_identifier.end(), it, ::tolower);
-  return enum_identifier;
 }
 
 /**
@@ -2762,6 +2760,46 @@ string t_swift_generator::base_type_name(t_base_type* type) {
 }
 
 /**
+ * A Swift literal for a double. It has as many digits as exactly the same value
+ * needs, and a decimal point, as -0 is an integer without a sign.
+ */
+string t_swift_generator::double_literal(double value) {
+  ostringstream literal;
+  int digits = std::numeric_limits<double>::digits10;
+  do {
+    literal.str("");
+    literal << std::setprecision(digits) << value;
+  } while (strtod(literal.str().c_str(), nullptr) != value
+           && ++digits <= std::numeric_limits<double>::max_digits10);
+  if (literal.str().find_first_not_of("-0123456789") == string::npos) {
+    literal << ".0";
+  }
+  return literal.str();
+}
+
+/**
+ * The bytes of a binary constant: readable for printable ASCII characters, an
+ * array for anything else, which need not be valid UTF-8.
+ */
+string t_swift_generator::binary_literal(const string& value) {
+  bool printable = true;
+  for (string::const_iterator it = value.begin(); it != value.end(); ++it) {
+    printable = printable && *it >= 0x20 && *it < 0x7f;
+  }
+  if (printable) {
+    return "\"" + escape_string(value) + "\".utf8";
+  }
+  ostringstream bytes;
+  bytes << "[" << std::hex << std::setfill('0');
+  for (string::const_iterator it = value.begin(); it != value.end(); ++it) {
+    bytes << (it == value.begin() ? "" : ", ") << "0x" << std::setw(2)
+          << static_cast<int>(static_cast<unsigned char>(*it));
+  }
+  bytes << "]";
+  return bytes.str();
+}
+
+/**
  * Renders full constant value (as would be seen after an '=')
  *
  */
@@ -2774,7 +2812,11 @@ void t_swift_generator::render_const_value(ostream& out,
     t_base_type::t_base tbase = ((t_base_type*)type)->get_base();
     switch (tbase) {
     case t_base_type::TYPE_STRING:
-      out << "\"" << get_escaped_string(value) << "\"";
+      if (type->is_binary()) {
+        out << type_name(type) << "(" << binary_literal(value->get_string()) << ")";
+      } else {
+        out << "\"" << get_escaped_string(value) << "\"";
+      }
       break;
     case t_base_type::TYPE_BOOL:
       out << ((value->get_integer() > 0) ? "true" : "false");
@@ -2790,7 +2832,7 @@ void t_swift_generator::render_const_value(ostream& out,
       if (value->get_type() == t_const_value::CV_INTEGER) {
         out << value->get_integer();
       } else {
-        out << value->get_double();
+        out << double_literal(value->get_double());
       }
       out << ")";
       break;
@@ -2801,7 +2843,13 @@ void t_swift_generator::render_const_value(ostream& out,
       throw "compiler error: no const of base type " + t_base_type::t_base_name(tbase);
     }
   } else if (type->is_enum()) {
-    out << (gen_cocoa_ ? value->get_identifier() : enum_const_name(value->get_identifier())); // Swift2/Cocoa compatibility
+    if (gen_cocoa_) { // Swift2/Cocoa compatibility
+      out << value->get_identifier();
+    } else {
+      t_enum_value* enum_value
+          = ((t_enum*)type)->get_constant_by_name(value->get_identifier_name());
+      out << type_name(type) << "." << enum_case_name(enum_value, false);
+    }
   } else if (type->is_struct() || type->is_xception()) {
 
     const vector<t_field*>& fields = ((t_struct*)type)->get_members();
@@ -2809,6 +2857,17 @@ void t_swift_generator::render_const_value(ostream& out,
 
     const map<t_const_value*, t_const_value*, t_const_value::value_compare>& val = value->get_map();
     map<t_const_value*, t_const_value*, t_const_value::value_compare>::const_iterator v_iter;
+
+    if (((t_struct*)type)->is_union()) {
+      if (val.size() != 1) {
+        throw "constant error: a value of union " + type->get_name() + " needs exactly one field";
+      }
+      t_field* member = ((t_struct*)type)->get_field_by_name(val.begin()->first->get_string());
+      out << type_name(type) << "." << member->get_name() << "(val: ";
+      render_const_value(out, member->get_type(), val.begin()->second);
+      out << ")";
+      return;
+    }
 
     // The generated initializers take either the non-optional fields only, or
     // every field. Use the latter as soon as one optional field has a value.
@@ -2892,39 +2951,16 @@ void t_swift_generator::render_const_value(ostream& out,
 
     out << "]";
 
-  } else if (type->is_list()) {
+  } else if (type->is_list() || type->is_set()) {
+
+    t_type* etype
+        = type->is_list() ? ((t_list*)type)->get_elem_type() : ((t_set*)type)->get_elem_type();
 
     out << "[";
 
-    t_type* etype = ((t_list*)type)->get_elem_type();
-
-    const map<t_const_value*, t_const_value*, t_const_value::value_compare>& val = value->get_map();
-    map<t_const_value*, t_const_value*, t_const_value::value_compare>::const_iterator v_iter;
-
-    for (v_iter = val.begin(); v_iter != val.end();) {
-
-      render_const_value(out, etype, v_iter->first);
-
-      if (++v_iter != val.end()) {
-        out << ", ";
-      }
-    }
-
-    out << "]";
-
-  } else if (type->is_set()) {
-
-    out << "[";
-
-    t_type* etype = ((t_set*)type)->get_elem_type();
-
-    const map<t_const_value*, t_const_value*, t_const_value::value_compare>& val = value->get_map();
-    map<t_const_value*, t_const_value*, t_const_value::value_compare>::const_iterator v_iter;
-
-    for (v_iter = val.begin(); v_iter != val.end();) {
-
-      render_const_value(out, etype, v_iter->first);
-
+    const vector<t_const_value*>& val = value->get_list();
+    for (vector<t_const_value*>::const_iterator v_iter = val.begin(); v_iter != val.end();) {
+      render_const_value(out, etype, *v_iter);
       if (++v_iter != val.end()) {
         out << ", ";
       }
@@ -2935,7 +2971,6 @@ void t_swift_generator::render_const_value(ostream& out,
   } else {
     throw "compiler error: no const of type " + type->get_name();
   }
-
 }
 
 /**

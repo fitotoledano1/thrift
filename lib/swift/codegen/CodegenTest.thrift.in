@@ -74,3 +74,57 @@ struct NullableChild {
 struct NullableParent {
   1: NullableChild child (swift.nullable = "")
 }
+
+union Value {
+  1: i32 number,
+  2: string text,
+  3: list<i32> numbers,
+  4: CodegenTestBase.BasePoint point
+}
+
+typedef list<i32> Numbers
+typedef CodegenTestBase.BaseColor Color
+
+const list<i32> INTEGERS = [1, -2, 2147483647]
+const Numbers TYPEDEF_INTEGERS = [3, 4]
+const set<string> NAMES = ["a", "b"]
+const map<string, list<i32>> NESTED = {"x": [1, 2], "y": []}
+const set<list<i32>> NESTED_SET = [[1], [2, 3]]
+const list<CodegenTestBase.BasePoint> POINTS = [
+  {"x": 1, "color": CodegenTestBase.BaseColor.RED},
+  {"x": 2, "color": CodegenTestBase.BaseColor.DARK_GREEN}
+]
+
+const CodegenTestBase.BaseColor INCLUDED_ENUM = CodegenTestBase.BaseColor.DARK_GREEN
+const Color TYPEDEF_ENUM = CodegenTestBase.BaseColor.DARK_GREEN
+const Color ENUM_BY_NUMBER = 2
+
+const Value NUMBER_VALUE = {"number": 5}
+const list<Value> VALUES = [
+  {"text": "x"},
+  {"numbers": [1, 2]},
+  {"point": {"x": 3, "color": CodegenTestBase.BaseColor.RED}}
+]
+
+const double PI = 3.14159265358979323846
+const double THIRD = 0.3333333333333333
+const double LARGE = 1234567.891
+const double LARGEST = 1.7976931348623157e308
+const double SMALLEST = 5e-324
+const double NEGATIVE_ZERO = -0.0
+const double WHOLE = 5
+const list<double> DOUBLES = [1, 2.5, 1e100]
+
+const string QUOTES = '"say" it\'s """ "# '
+const string BACKSLASHES = "\\ \\n \\u{41} \\\\"
+const string INTERPOLATION = "\\(1 + 1) #{x} ${y} %d"
+const string LINE_BREAKS = "a\r\nb\tc\n"
+/** The bytes 01, 08, 1b and 7f: the IDL has no escapes for them. */
+const string CONTROL_CHARACTERS = ""
+const string NON_ASCII = "Grüße 日本 😀"
+const map<string, string> STRINGS = {"\\(1)": "\"\\"}
+
+const binary BINARY_TEXT = "a\\(1)\"\n"
+const binary BINARY_BYTES = "ü"
+const binary BINARY_EMPTY = ""
+const map<binary, list<binary>> BINARIES = {"k": ["v", ""]}

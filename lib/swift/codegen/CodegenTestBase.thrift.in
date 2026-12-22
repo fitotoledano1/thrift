@@ -19,6 +19,16 @@
 
 /** Included by CodegenTest.thrift. */
 
+enum BaseColor {
+  RED = 1,
+  DARK_GREEN = 2
+}
+
+struct BasePoint {
+  1: i32 x,
+  2: BaseColor color
+}
+
 exception BaseError {
   1: string reason
 }
