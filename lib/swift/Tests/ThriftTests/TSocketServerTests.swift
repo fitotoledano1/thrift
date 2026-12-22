@@ -121,6 +121,22 @@ private func processorTime() -> Double {
   return Double(clock()) / Double(CLOCKS_PER_SEC)
 }
 
+/// Returns what `body` writes to the standard output.
+private func standardOutput(of body: () -> Void) throws -> String {
+  let path = NSTemporaryDirectory() + "TSocketServerTests-\(UUID().uuidString)"
+  defer { unlink(path) }
+  let file = open(path, O_RDWR | O_CREAT, 0o600)
+  fflush(stdout)
+  let former = dup(1)
+  dup2(file, 1)
+  close(file)
+  body()
+  fflush(stdout)
+  dup2(former, 1)
+  close(former)
+  return try String(contentsOfFile: path, encoding: .utf8)
+}
+
 #if os(Linux)
 private func autoreleasepool(_ body: () throws -> Void) rethrows {
   try body()
@@ -288,6 +304,30 @@ class TSocketServerTests: XCTestCase {
       XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
       XCTAssertEqual(try Client(port: port).echo("a"), "a")
     }
+  }
+
+  func testReportsAnErrorButNotAClientThatLeaves() throws {
+    let (server, port) = try startServer()
+    let output = try standardOutput {
+      run {
+        XCTAssertEqual(try Client(port: port).echo("a"), "a")
+        let idle = try Client(port: port)
+        XCTAssertEqual(try idle.echo("a"), "a")
+        server.stop()
+        XCTAssertEqual(try idle.transport.read(size: 1), Data())
+      }
+    }
+    XCTAssertFalse(output.contains("Error processing request"), output)
+
+    let (_, otherPort) = try startServer()
+    let errors = try standardOutput {
+      run {
+        let client = try Client(port: otherPort)
+        try client.transport.write(data: Data([0xff, 0xff, 0xff, 0xff]))
+        XCTAssertEqual(try client.transport.read(size: 1), Data())
+      }
+    }
+    XCTAssertTrue(errors.contains("Error processing request"), errors)
   }
 
   func testClosesTheConnectionAfterAnErrorOfTheHandler() throws {

@@ -262,7 +262,9 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
         try processor.process(on: inProtocol, outProtocol: outProtocol)
       }
     } catch let error {
-      print("Error processing request: \(error)")
+      if !isEndOfConnection(error, descriptor) {
+        print("Error processing request: \(error)")
+      }
     }
     lock.withLock { _ = clients.remove(descriptor) }
     try? transport.close()
@@ -274,6 +276,20 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
               userInfo: [TSocketServerProcessorKey: self.processor,
                          TSocketServerTransportKey: transport])
     }
+  }
+
+  /// Whether `error` only means that the client has left, or stop() was called.
+  private func isEndOfConnection(_ error: Error, _ descriptor: Int32) -> Bool {
+    // The protocols pass an error of the transport on as an unknown one.
+    if let error = error as? TProtocolError {
+      guard case .unknown = error.error else {
+        return false
+      }
+    } else if !(error is TTransportError) {
+      return false
+    }
+    var byte: UInt8 = 0
+    return recv(descriptor, &byte, 1, Int32(MSG_PEEK) | Int32(MSG_DONTWAIT)) == 0
   }
 
   /// Closes `socket` even if the program still has a reference to it.
