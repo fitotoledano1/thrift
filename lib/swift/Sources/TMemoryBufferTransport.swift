@@ -25,6 +25,8 @@ public class TMemoryBufferTransport : TTransport {
   
   public private(set) var position = 0
 
+  public var configuration = TConfiguration()
+
   public var bytesRemainingInBuffer: Int {
     return readBuffer.count - position
   }

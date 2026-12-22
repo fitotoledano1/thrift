@@ -45,6 +45,11 @@ public enum TType: Int32 {
 
 public protocol TProtocol {
   var transport: TTransport { get set }
+
+  /// How many of the structs that are being read or written are nested in each other. A protocol
+  /// has to store it: with the default, which is always 0, there is no limit.
+  var recursionDepth: Int { get nonmutating set }
+
   init(on transport: TTransport)
   // Reading Methods
   
@@ -132,13 +137,32 @@ public extension TProtocol {
     try writeMessageEnd()
   }
   
+  var recursionDepth: Int {
+    get { return 0 }
+    nonmutating set { }
+  }
+
+  /// Generated code calls this before it reads a struct, and `decrementRecursionDepth()` when it
+  /// has read the struct or when an error ends the read. `TStruct.write(to:)` does the same.
+  func incrementRecursionDepth() throws {
+    guard recursionDepth < transport.configuration.recursionLimit else {
+      throw TProtocolError(error: .depthLimit, message: "Maximum recursion depth exceeded")
+    }
+    recursionDepth += 1
+  }
+
+  func decrementRecursionDepth() {
+    recursionDepth -= 1
+  }
+
   func skip(type: TType) throws {
     try skip(type: type, depth: 0)
   }
 
   private func skip(type: TType, depth: Int) throws {
+    // Counts containers as well, and holds for protocols that do not store recursionDepth.
     let nextDepth = depth + 1
-    if nextDepth > 64 {
+    if nextDepth > transport.configuration.recursionLimit {
       throw TProtocolError(error: .depthLimit, message: "Maximum skip depth exceeded")
     }
     switch type {
@@ -152,6 +176,8 @@ public extension TProtocol {
     case .uuid: _ = try read() as UUID
 
     case .struct:
+      try incrementRecursionDepth()
+      defer { decrementRecursionDepth() }
       _ = try readStructBegin()
       while true {
         let (_, fieldType, _) = try readFieldBegin()

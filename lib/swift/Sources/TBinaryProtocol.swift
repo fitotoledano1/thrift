@@ -28,6 +28,7 @@ public class TBinaryProtocol: TProtocol {
   public var messageSizeLimit: UInt32  = 0
   
   public var transport: TTransport
+  public var recursionDepth: Int = 0
   
   // class level properties for setting global config (useful for server in lieu of Factory design)
   public static var strictRead: Bool = false

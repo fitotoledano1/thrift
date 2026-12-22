@@ -17,9 +17,10 @@
 # specific language governing permissions and limitations
 # under the License.
 #
-# Generates Swift code for the IDL files under test/ and compiles it against
-# lib/swift, one SwiftPM target per IDL file, so that a generator change that
-# emits code the Swift compiler rejects is caught here.
+# Generates Swift code for the IDL files under test/ and in this directory and
+# compiles it against lib/swift, one SwiftPM target per IDL file, so that a
+# generator change that emits code the Swift compiler rejects is caught here.
+# Then runs CodegenTests/, the tests of what the generated code does.
 #
 # usage: run-Swift-Codegen-Tests.sh [path/to/thrift]
 #   Without an argument, compiler/cpp/thrift is used if it has been built,
@@ -59,6 +60,12 @@ for idl in "$root"/test/*.thrift "$root"/test/v0.16/*.thrift; do
   targets+=("$target")
 done
 
+mkdir -p "$work/Tests"
+cp -R "$here/CodegenTests" "$work/Tests/"
+# The tests need the generated modules that they import.
+tested="$(sed -n 's/^import \(Gen_.*\)$/"\1"/p' "$here"/CodegenTests/*.swift |
+  sort -u | paste -sd, -)"
+
 {
   echo '// swift-tools-version:5.9'
   echo 'import PackageDescription'
@@ -71,9 +78,11 @@ done
   for target in "${targets[@]}"; do
     echo "    .target(name: \"$target\", dependencies: [$thrift]),"
   done
+  echo "    .testTarget(name: \"CodegenTests\", dependencies: [$thrift, $tested]),"
   echo '  ]'
   echo ')'
 } > "$work/Package.swift"
 
-swift build --package-path "$work"
+swift build --build-tests --package-path "$work"
 echo "The generated code for ${#targets[@]} IDL files compiles."
+swift test --skip-build --package-path "$work"

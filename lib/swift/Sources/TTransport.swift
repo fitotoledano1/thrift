@@ -31,12 +31,16 @@ public protocol TTransport {
   func isOpen() throws -> Bool
   func open() throws
   func close() throws
+
+  /// The limits for what the protocols read from this transport.
+  var configuration: TConfiguration { get }
 }
 
 public extension TTransport {
   func isOpen() throws -> Bool { return true }
   func open() throws { }
   func close() throws { }
+  var configuration: TConfiguration { return TConfiguration() }
   
   func readAll(size: Int) throws -> Data {
     var buff = Data()

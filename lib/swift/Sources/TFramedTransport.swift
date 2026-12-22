@@ -26,6 +26,13 @@ public class TFramedTransport: TTransport {
 
   public var transport: TTransport
   private var writeBuffer = Data()
+  private var ownConfiguration: TConfiguration?
+
+  /// The limits of the transport underneath, unless this one has been given its own.
+  public var configuration: TConfiguration {
+    get { return ownConfiguration ?? transport.configuration }
+    set { ownConfiguration = newValue }
+  }
 
   private var maxSize     = TFramedTransport.defaultMaxLength
   private var remainingBytes = 0

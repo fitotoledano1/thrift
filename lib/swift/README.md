@@ -74,6 +74,24 @@ do {
 }
 ```
 
+## Limits
+As in the other languages, the library limits what it reads from a peer. The limits are in the
+`TConfiguration` of a transport; the protocols on top of it take them from there:
+
+```swift
+let framed = TFramedTransport(transport: transport)
+framed.configuration.recursionLimit = 32
+```
+
+| Property         | Default | Limit |
+| ---------------- | ------- | ----- |
+| `recursionLimit` | 64      | How deep structs may be nested. Holds for writing as well. |
+
+Data over a limit ends with a `TProtocolError`: `.depthLimit` for `recursionLimit`.
+
+The generated code counts the structs that it reads. Code from an older compiler does not, so
+generate it again. A protocol class of your own has to store `recursionDepth` to have this limit.
+
 ## Library Notes
 - Eliminated Protocol Factories, They were only used in async clients and server implementations, where Generics provide a better alternative.
 - Swifty Errors, All `TError` types have a nested `ErrorCode` Enum as well as some extra flavor where needed.
