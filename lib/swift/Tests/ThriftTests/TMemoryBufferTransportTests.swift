@@ -41,6 +41,14 @@ class TMemoryBufferTransportTests: XCTestCase {
     XCTAssertEqual(try transport.readAll(size: 2), Data([2, 3]))
   }
 
+  func testInitWithABufferKeepsTheFlushHandler() throws {
+    var flushed = Data()
+    let transport = TMemoryBufferTransport(readBuffer: Data([1])) { flushed = $1 }
+    try transport.write(data: Data([2]))
+    try transport.flush()
+    XCTAssertEqual(flushed, Data([2]))
+  }
+
   func testClearForgetsTheReadPosition() throws {
     let transport = TMemoryBufferTransport(readBuffer: Data([1, 2, 3]))
     XCTAssertEqual(try transport.readAll(size: 3), Data([1, 2, 3]))

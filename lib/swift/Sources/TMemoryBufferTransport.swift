@@ -48,7 +48,7 @@ public class TMemoryBufferTransport : TTransport {
   }
   
   public convenience init(readBuffer: Data, flushHandler: ((TMemoryBufferTransport, Data) -> ())? = nil) {
-    self.init()
+    self.init(flushHandler: flushHandler)
     self.readBuffer = readBuffer
   }
   
