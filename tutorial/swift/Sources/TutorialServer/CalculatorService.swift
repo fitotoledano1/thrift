@@ -24,7 +24,12 @@ struct CalculatorError: Error {
     
 }
 class CalculatorService: Calculator {
-    var resultMap = [Int32:SharedStruct]()
+    // TSocketServer serves each client on a thread of its own, so what they share needs a lock.
+    private let lock = NSLock()
+    private var resultMap = [Int32:SharedStruct]()
+    
+    // &+, &- and &* wrap around when a result does not fit into an Int32, as + does
+    // in most other languages. In Swift, + would be an error then.
     
     func ping() throws {
         print("ping()")
@@ -32,7 +37,7 @@ class CalculatorService: Calculator {
     
     func add(num1: Int32, num2: Int32) throws -> Int32 {
         print("add(\(num1), \(num2))")
-        return num1 + num2
+        return num1 &+ num2
     }
     
     func calculate(logid: Int32, w: Work) throws -> Int32 {
@@ -40,21 +45,21 @@ class CalculatorService: Calculator {
         let result: Int32 = try {
         switch w.op {
         case .add:
-            return w.num1 + w.num2
+            return w.num1 &+ w.num2
         case .subtract:
-            return w.num1 - w.num2
+            return w.num1 &- w.num2
         case .multiply:
-            return w.num1 * w.num2
+            return w.num1 &* w.num2
         case .divide:
             guard w.num2 != 0 else {
                 throw InvalidOperation(whatOp: w.op.rawValue, why: "Cannot divide by 0")
             }
-            return w.num1 / w.num2
+            return w.num1.dividedReportingOverflow(by: w.num2).partialValue
         }
         }()
         
         let resultEntry = SharedStruct(key: logid, value: "\(result)")
-        resultMap[logid] = resultEntry
+        lock.withLock { resultMap[logid] = resultEntry }
         
         return result
     }
@@ -65,7 +70,7 @@ class CalculatorService: Calculator {
     
     func getStruct(key: Int32) throws -> SharedStruct {
         print("getStruct(\(key))")
-        guard let entry = resultMap[key] else {
+        guard let entry = lock.withLock({ resultMap[key] }) else {
             throw CalculatorError()
         }
         return entry
