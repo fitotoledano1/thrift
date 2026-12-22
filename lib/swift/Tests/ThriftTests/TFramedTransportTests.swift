@@ -141,6 +141,12 @@ class TFramedTransportTests: XCTestCase {
     }
   }
 
+  func testReadsSlicesOfALargerBuffer() throws {
+    let backing = Data([9, 9, 9, 0, 0, 0, 2, 7, 8])
+    let framed = TFramedTransport(transport: SliceTransport(backing: backing, offset: 3))
+    XCTAssertEqual(try framed.readAll(size: 2), Data([7, 8]))
+  }
+
   func testUnsafeBitcastUpdate() {
     let value: Double = 3.14159
     let val: Int64 = 31415926

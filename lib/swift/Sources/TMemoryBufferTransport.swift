@@ -62,7 +62,9 @@ public class TMemoryBufferTransport : TTransport {
   public func read(size: Int) throws -> Data {
     let amountToRead = min(bytesRemainingInBuffer, size)
     if amountToRead > 0 {
-      let ret = readBuffer.subdata(in: Range(uncheckedBounds: (lower: position, upper: position + amountToRead)))
+      // The buffer may be a slice of a larger one, so its indices need not start at 0.
+      let start = readBuffer.startIndex + position
+      let ret = readBuffer.subdata(in: start..<(start + amountToRead))
       position += ret.count
       return ret
     }

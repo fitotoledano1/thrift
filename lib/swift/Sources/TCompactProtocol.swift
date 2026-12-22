@@ -128,6 +128,8 @@ public class TCompactProtocol: TProtocol {
     }
   }
   
+  /// Reads `size` bytes. The indices of the result start at 0, also if the transport returns a
+  /// slice of a larger buffer.
   func readBinary(_ size: Int) throws -> Data {
     var result = Data()
     if size != 0 {
@@ -135,7 +137,7 @@ public class TCompactProtocol: TProtocol {
         result = try self.transport.readAll(size: size)
       }
     }
-    return result
+    return result.startIndex == 0 ? result : Data(result)
   }
   
   func readVarint32() throws -> UInt32 {
@@ -351,18 +353,11 @@ public class TCompactProtocol: TProtocol {
   }
   
   public func read() throws -> UInt8 {
-    var buff: UInt8 = 0
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      buff = try self.transport.readAll(size: 1)[0]
-    }
-    return buff
+    return try readBinary(1)[0]
   }
   
   public func read() throws -> Int8 {
-    var buff = Data()
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      buff = try self.transport.readAll(size: 1)
-    }
+    let buff = try readBinary(1)
     return buff.withUnsafeBytes { pntr in
       return pntr.load(as: Int8.self)
     }
@@ -387,10 +382,7 @@ public class TCompactProtocol: TProtocol {
   }
   
   public func read() throws -> Double {
-    var buff = Data()
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      buff = try self.transport.readAll(size: 8)
-    }
+    let buff = try readBinary(8)
     // Doubles are little-endian on the wire. Assemble the bits byte by byte,
     // since the buffer is not necessarily aligned for a UInt64 load.
     var bits: UInt64 = 0
@@ -406,7 +398,7 @@ public class TCompactProtocol: TProtocol {
   }
   
   public func read() throws -> UUID {
-    return try UUID(thriftBytes: try self.transport.readAll(size: 16))
+    return try UUID(thriftBytes: try readBinary(16))
   }
   
   public func readMapBegin() throws -> (TType, TType, Int32) {

@@ -191,6 +191,29 @@ class TBinaryProtocolTests: XCTestCase {
     return p
   }
 
+  func testReadsSlicesOfALargerBuffer() throws {
+    let id = UUID()
+    try proto.write(Int8(-5))
+    try proto.write(UInt8(200))
+    try proto.write(Int16.min)
+    try proto.write(Int32.min)
+    try proto.write(Int64.min)
+    try proto.write(-1.5)
+    try proto.write("text")
+    try proto.write(id)
+    let backing = Data([9, 9, 9]) + transport.writeBuffer
+
+    let sliced = TBinaryProtocol(on: SliceTransport(backing: backing, offset: 3))
+    XCTAssertEqual(try sliced.read() as Int8, -5)
+    XCTAssertEqual(try sliced.read() as UInt8, 200)
+    XCTAssertEqual(try sliced.read() as Int16, .min)
+    XCTAssertEqual(try sliced.read() as Int32, .min)
+    XCTAssertEqual(try sliced.read() as Int64, .min)
+    XCTAssertEqual(try sliced.read() as Double, -1.5)
+    XCTAssertEqual(try sliced.read() as String, "text")
+    XCTAssertEqual(try sliced.read() as UUID, id)
+  }
+
   func testReadMapBeginRejectsNegativeSize() {
     // ktype=I32(8), vtype=STRING(11), size=-1 (0xffffffff big-endian)
     let proto = makeProtoWithBytes([8, 11, 0xff, 0xff, 0xff, 0xff])

@@ -30,6 +30,17 @@ class TMemoryBufferTransportTests: XCTestCase {
     XCTAssertEqual(try transport.readAll(size: 3), Data([4, 5, 6]))
   }
 
+  func testReadsASliceOfALargerBuffer() throws {
+    let slice = Data([9, 9, 9, 1, 2, 3]).dropFirst(3)
+    let transport = TMemoryBufferTransport(readBuffer: slice)
+    XCTAssertEqual(try transport.readAll(size: 1), Data([1]))
+    XCTAssertEqual(try transport.readAll(size: 2), Data([2, 3]))
+    XCTAssertEqual(transport.bytesRemainingInBuffer, 0)
+
+    transport.reset(readBuffer: slice.dropFirst())
+    XCTAssertEqual(try transport.readAll(size: 2), Data([2, 3]))
+  }
+
   func testClearForgetsTheReadPosition() throws {
     let transport = TMemoryBufferTransport(readBuffer: Data([1, 2, 3]))
     XCTAssertEqual(try transport.readAll(size: 3), Data([1, 2, 3]))

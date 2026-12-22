@@ -49,7 +49,7 @@ public class TFramedTransport: TTransport {
 
   func readHeader() throws {
     let read = try transport.readAll(size: TFramedTransport.headerSize)
-    remainingBytes = Int(decodeFrameSize(data: read))
+    remainingBytes = Int(decodeFrameSize(data: Data(read)))
   }
 
   /// Mark: - TTransport
