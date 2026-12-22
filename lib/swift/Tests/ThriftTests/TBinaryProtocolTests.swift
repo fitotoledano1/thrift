@@ -214,6 +214,48 @@ class TBinaryProtocolTests: XCTestCase {
     XCTAssertEqual(try sliced.read() as UUID, id)
   }
 
+  private func assertInvalidData<T>(_ expression: @autoclosure () throws -> T,
+                                    _ text: String = "", line: UInt = #line) {
+    XCTAssertThrowsError(try expression(), text, line: line) { error in
+      guard case .invalidData? = (error as? TProtocolError)?.error else {
+        return XCTFail("\(text) \(error)", line: line)
+      }
+    }
+  }
+
+  func testUnknownFieldTypesAreRejected() throws {
+    // Field 1 has a type that does not exist. It is not the end of the struct.
+    for type: UInt8 in [5, 7, 9, 17, 0x80, 0xFF] {
+      assertInvalidData(try makeProtoWithBytes([type, 0, 1]).readFieldBegin(), "type \(type)")
+    }
+    XCTAssertEqual(try makeProtoWithBytes([0]).readFieldBegin().1, .stop)
+  }
+
+  func testUnknownMessageTypesAreRejected() throws {
+    let name: [UInt8] = [0, 0, 0, 1, 0x66]
+    let id: [UInt8] = [0, 0, 0, 7]
+    for type: UInt8 in [0, 5, 0xFF] {
+      assertInvalidData(try makeProtoWithBytes([0x80, 1, 0, type] + name + id).readMessageBegin())
+      assertInvalidData(try makeProtoWithBytes(name + [type] + id).readMessageBegin())
+    }
+    for type: UInt8 in 1...4 {
+      for bytes in [[0x80, 1, 0, type] + name + id, name + [type] + id] {
+        let message = try makeProtoWithBytes(bytes).readMessageBegin()
+        XCTAssertEqual(message.0, "f")
+        XCTAssertEqual(message.1.rawValue, Int32(type))
+        XCTAssertEqual(message.2, 7)
+      }
+    }
+  }
+
+  func testTextThatIsNotUtf8IsRejected() {
+    let bytes: [UInt8] = [0, 0, 0, 2, 0xC3, 0x28]
+    assertInvalidData(try makeProtoWithBytes(bytes).read() as String)
+    assertInvalidData(try makeProtoWithBytes([0x80, 1, 0, 1] + bytes + [0, 0, 0, 7])
+      .readMessageBegin())
+    assertInvalidData(try makeProtoWithBytes(bytes + [1, 0, 0, 0, 7]).readMessageBegin())
+  }
+
   func testReadMapBeginRejectsNegativeSize() {
     // ktype=I32(8), vtype=STRING(11), size=-1 (0xffffffff big-endian)
     let proto = makeProtoWithBytes([8, 11, 0xff, 0xff, 0xff, 0xff])

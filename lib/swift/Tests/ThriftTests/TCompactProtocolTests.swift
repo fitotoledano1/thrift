@@ -123,6 +123,18 @@ class TCompactProtocolTests: XCTestCase {
     XCTAssertEqual(try sliced.read() as UUID, id)
   }
 
+  func testTextThatIsNotUtf8IsRejected() {
+    for bytes: [UInt8] in [[2, 0xC3, 0x28], [0x82, 0x21, 7, 2, 0xC3, 0x28]] {
+      transport.reset(readBuffer: Data(bytes))
+      XCTAssertThrowsError(try bytes.count == 3 ? proto.read() as String
+                                                : proto.readMessageBegin().0) { error in
+        guard case .invalidData? = (error as? TProtocolError)?.error else {
+          return XCTFail("\(error)")
+        }
+      }
+    }
+  }
+
   func testFieldIdsRoundTrip() throws {
     // Field ids are i16: ids above 255, negative ids (implicit field ids) and
     // ids that go down rather than up must all round-trip.

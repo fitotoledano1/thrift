@@ -66,9 +66,21 @@ public class TBinaryProtocol: TProtocol {
     return data
   }
 
-  func readStringBody(_ size: Int) throws -> String {
+  /// Reads the size of a string or a binary.
+  private func readSize() throws -> Int {
+    let size: Int32 = try read()
+    if size < 0 {
+      throw TProtocolError(error: .negativeSize, message: "Negative size")
+    }
     try budget.checkSize(Int64(size), in: self)
-    return String(data: try readBytes(size), encoding: String.Encoding.utf8) ?? ""
+    return Int(size)
+  }
+
+  func readStringBody(_ size: Int) throws -> String {
+    guard let str = String(data: try readBytes(size), encoding: .utf8) else {
+      throw TProtocolError(error: .invalidData, message: "Couldn't encode UTF-8 from data read")
+    }
+    return str
   }
   
   /// The fewest bytes that a value of a type takes.
@@ -87,8 +99,8 @@ public class TBinaryProtocol: TProtocol {
   public func readMessageBegin() throws -> (String, TMessageType, Int32) {
     budget.beginMessage(in: self)
     let size: Int32 = try read()
-    var messageName = ""
-    var type = TMessageType.exception
+    let messageName: String
+    let rawType: Int32
     
     if size < 0 {
       let version = size & TBinaryProtocolVersion.versionMask
@@ -96,7 +108,7 @@ public class TBinaryProtocol: TProtocol {
         throw TProtocolError(error: .badVersion(expected: "\(TBinaryProtocolVersion.version1)",
                                                 got: "\(version)"))
       }
-      type = TMessageType(rawValue: Int32(size) & 0x00FF) ?? type
+      rawType = size & 0x00FF
       messageName = try read()
     } else {
       if strictRead {
@@ -108,8 +120,12 @@ public class TBinaryProtocol: TProtocol {
         throw TProtocolError(error: .sizeLimit(limit: Int(messageSizeLimit), got: Int(size)))
       }
       
+      try budget.checkSize(Int64(size), in: self)
       messageName = try readStringBody(Int(size))
-      type = TMessageType(rawValue: Int32(try read() as UInt8)) ?? type
+      rawType = Int32(try read() as UInt8)
+    }
+    guard let type = TMessageType(rawValue: rawType) else {
+      throw TProtocolError(error: .invalidData, message: "Unknown message type: \(rawType)")
     }
     
     let seqID: Int32 = try read()
@@ -131,7 +147,10 @@ public class TBinaryProtocol: TProtocol {
   
   public func readFieldBegin() throws -> (String, TType, Int32) {
     
-    let fieldType = TType(rawValue: Int32(try read() as UInt8)) ?? TType.stop
+    let raw = Int32(try read() as UInt8)
+    guard let fieldType = TType(rawValue: raw) else {
+      throw TProtocolError(error: .invalidData, message: "Unknown field type: \(raw)")
+    }
     var fieldID: Int32 = 0
     
     if fieldType != .stop {
@@ -204,11 +223,7 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func read() throws -> String {
-    let data: Data = try read()
-    guard let str = String.init(data: data, encoding: .utf8) else {
-      throw TProtocolError(error: .invalidData, message: "Couldn't encode UTF-8 from data read")
-    }
-    return str
+    return try readStringBody(try readSize())
   }
   
   public func read() throws -> Bool {
@@ -264,12 +279,7 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func read() throws -> Data {
-    let size = Int(try read() as Int32)
-    if size < 0 {
-      throw TProtocolError(error: .negativeSize, message: "Negative size")
-    }
-    try budget.checkSize(Int64(size), in: self)
-    return try readBytes(size)
+    return try readBytes(try readSize())
   }
   
   public func read() throws -> UUID {
