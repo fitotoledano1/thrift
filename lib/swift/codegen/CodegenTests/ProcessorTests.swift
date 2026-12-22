@@ -62,6 +62,24 @@ private final class ExtendedHandler: NothingAddedService {
   }
 }
 
+private final class FailingHandler: FailingService {
+  func fail(how: String) throws -> Int32 {
+    try failVoid(how: how)
+    return 1
+  }
+
+  func failVoid(how: String) throws {
+    switch how {
+    case "declared": throw BaseError(reason: how)
+    case "undeclared": throw HandlerFailure()
+    case "application": throw TApplicationError(error: .unsupportedClientType, message: how)
+    case "protocol": throw TProtocolError(error: .invalidData, message: how)
+    case "transport": throw TTransportError(error: .notOpen, message: how)
+    default: break
+    }
+  }
+}
+
 final class ProcessorTests: XCTestCase {
   func testOnewayFunctionCallsTheHandlerAndWritesNoReply() throws {
     let handler = OnewayHandler()
@@ -107,5 +125,55 @@ final class ProcessorTests: XCTestCase {
 
     XCTAssertEqual(try client.inherited(number: 1), 2)
     XCTAssertEqual(try client.own(), 0)
+  }
+
+  private func failingClient() -> FailingServiceClient {
+    let processor = FailingServiceProcessor(service: FailingHandler())
+    let transport = ProcessorTransport(processor: processor)
+    return FailingServiceClient(inoutProtocol: TBinaryProtocol(on: transport))
+  }
+
+  func testDeclaredErrorIsAnsweredWithTheResult() throws {
+    let client = failingClient()
+
+    XCTAssertThrowsError(try client.fail(how: "declared")) { error in
+      XCTAssertEqual(error as? BaseError, BaseError(reason: "declared"))
+    }
+    XCTAssertEqual(try client.fail(how: ""), 1)
+  }
+
+  func testUndeclaredErrorIsAnsweredWithAnInternalError() throws {
+    let client = failingClient()
+    func expectInternalError(_ function: String, _ call: () throws -> Void) {
+      XCTAssertThrowsError(try call()) { error in
+        let expected = TApplicationError(error: .internalError,
+                                         message: "Internal error processing \(function)")
+        XCTAssertEqual(error as? TApplicationError, expected, "\(error)")
+      }
+    }
+
+    expectInternalError("fail") { _ = try client.fail(how: "undeclared") }
+    expectInternalError("fail") { _ = try client.fail(how: "protocol") }
+    expectInternalError("failVoid") { try client.failVoid(how: "undeclared") }
+    expectInternalError("failVoid") { try client.failVoid(how: "declared") }
+    // The connection stays usable.
+    XCTAssertEqual(try client.fail(how: ""), 1)
+  }
+
+  func testApplicationErrorOfTheHandlerIsAnsweredAsItIs() throws {
+    let client = failingClient()
+
+    XCTAssertThrowsError(try client.fail(how: "application")) { error in
+      XCTAssertEqual(error as? TApplicationError,
+                     TApplicationError(error: .unsupportedClientType, message: "application"))
+    }
+    XCTAssertEqual(try client.fail(how: ""), 1)
+  }
+
+  func testTransportErrorOfTheHandlerEndsTheConnection() throws {
+    // ProcessorTransport passes on what process(on:outProtocol:) throws.
+    XCTAssertThrowsError(try failingClient().fail(how: "transport")) { error in
+      XCTAssertTrue(error is TTransportError, "\(error)")
+    }
   }
 }

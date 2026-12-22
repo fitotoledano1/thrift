@@ -190,7 +190,7 @@ public:
   string function_signature(t_function* tfunction);
   string async_function_signature(t_function* tfunction);
   string handler_call(t_function* tfunction);
-
+  void generate_undeclared_error_clause(ostream& out, t_function* tfunction);
 
   string argument_list(t_struct* tstruct, string protocol_name, bool is_internal);
   string type_to_enum(t_type* ttype, bool qualified=false);
@@ -2446,6 +2446,25 @@ string t_swift_generator::handler_call(t_function* tfunction) {
 }
 
 /**
+ * What the processor does when the handler throws an error that the IDL does not
+ * declare: it prints the error, as TSocketServer does, and answers with a neutral
+ * message, unless the client reads no reply. As in Java, a TApplicationError is
+ * the answer itself, and a TTransportError ends the connection.
+ */
+void t_swift_generator::generate_undeclared_error_clause(ostream& out, t_function* tfunction) {
+  string message = "Internal error processing " + tfunction->get_name();
+  indent(out) << "catch let error where !(error is TTransportError"
+              << (tfunction->is_oneway() ? "" : " || error is TApplicationError") << ")";
+  block_open(out);
+  indent(out) << "print(\"" << message << ": \\(error)\")" << '\n';
+  if (!tfunction->is_oneway()) {
+    indent(out) << "throw TApplicationError(error: .internalError, message: \"" << message << "\")"
+                << '\n';
+  }
+  block_close(out);
+}
+
+/**
  * Generates a service server implementation.
  *
  * Implemented by generating a block for each service function that
@@ -2510,13 +2529,7 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
       block_open(out);
       indent(out) << "try " << handler_call(tfunction) << '\n';
       block_close(out);
-      // The client does not read a reply, so an error of the handler ends here. An error of
-      // the transport ends the connection, as in the other languages.
-      indent(out) << "catch let error where !(error is TTransportError)";
-      block_open(out);
-      indent(out) << "print(\"Internal error processing " << tfunction->get_name()
-                  << ": \\(error)\")" << '\n';
-      block_close(out);
+      generate_undeclared_error_clause(out, tfunction);
     }
 
     if (!tfunction->is_oneway() ) {
@@ -2550,7 +2563,7 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
           out << " { result." << (*x_iter)->get_name() << " = error }" << '\n';
         }
 
-        indent(out) << "catch let error { throw error }" << '\n';
+        generate_undeclared_error_clause(out, tfunction);
         out << '\n';
 
         if (!tfunction->is_oneway()) {

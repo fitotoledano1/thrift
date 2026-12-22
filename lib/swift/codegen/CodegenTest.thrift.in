@@ -39,3 +39,8 @@ service ExtendedService extends MiddleService {
 
 service NothingAddedService extends ExtendedService {
 }
+
+service FailingService {
+  i32 fail(1: string how) throws (1: CodegenTestBase.BaseError error),
+  void failVoid(1: string how)
+}
