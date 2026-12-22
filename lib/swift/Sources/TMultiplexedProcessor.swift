@@ -67,7 +67,9 @@ public class MultiplexedProcessor: TProcessor {
       try processor.process(on: storedMessage, outProtocol: outProtocol)
     } else {
       guard let processor = defaultProcessor else { throw Error.missingDefaultProcessor }
-      try processor.process(on: inProtocol, outProtocol: outProtocol)
+      // The processor reads the header itself.
+      try processor.process(on: StoredMessage(message: message, proto: inProtocol),
+                            outProtocol: outProtocol)
     }
   }
 }

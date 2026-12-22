@@ -38,6 +38,15 @@ private class CalculatorProcessor: TProcessor {
   }
 }
 
+/// Reads the header of a message, as the generated processors do.
+private class HeaderProcessor: TProcessor {
+  var header: (name: String, type: TMessageType, sequenceID: Int32)?
+
+  func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
+    header = try inProtocol.readMessageBegin()
+  }
+}
+
 class TMultiplexedProcessorTests: XCTestCase {
 
   let sut = MultiplexedProcessor()
@@ -97,6 +106,22 @@ class TMultiplexedProcessorTests: XCTestCase {
     try transport.flush()
     try sut.process(on: proto, outProtocol: proto)
     XCTAssertTrue(calculatorProcessor.processCalled)
+  }
+
+  func testProcessorsReadTheHeaderOfTheirMessage() throws {
+    let processor = HeaderProcessor()
+    sut.register(defaultProcessor: processor)
+    sut.register(processor: processor, for: "Calculator")
+    for name in ["message", "Calculator:message"] {
+      transport.reset()
+      try proto.writeMessageBegin(name: name, type: .oneway, sequenceID: 7)
+      try transport.flush()
+      try sut.process(on: proto, outProtocol: proto)
+      XCTAssertEqual(processor.header?.name, "message")
+      XCTAssertEqual(processor.header?.type, .oneway)
+      XCTAssertEqual(processor.header?.sequenceID, 7)
+      processor.header = nil
+    }
   }
 
   func testUsesProcessorForMultiplexedMessage() throws {
