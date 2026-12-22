@@ -30,6 +30,8 @@ import Dispatch
 
 public class THTTPSessionTransport: TAsyncTransport {
   public class Factory : TAsyncTransportFactory {
+    /// Is called for each response, also for one with an error status. The call
+    /// fails with the error that it throws.
     public var responseValidate: ((HTTPURLResponse?, Data?) throws -> Void)?
     
     var session: URLSession
@@ -96,6 +98,9 @@ public class THTTPSessionTransport: TAsyncTransport {
   }
   
   public func read(size: Int) throws -> Data {
+    guard size >= 0 else {
+      throw TTransportError(error: .negativeSize, message: "Cannot read \(size) bytes")
+    }
     let avail = responseData.count - responseDataOffset
     let (start, stop) = (responseDataOffset, responseDataOffset + min(size, avail))
     let read = responseData.subdata(in: start..<stop)
@@ -116,13 +121,18 @@ public class THTTPSessionTransport: TAsyncTransport {
     request.httpBody =  requestData
 
     requestData = Data()
+    // What is left of the last response does not answer this request.
+    responseData = Data()
+    responseDataOffset = 0
 
     do {
       task = try factory.taskWithRequest(request, completionHandler: { (data, response, taskError) in
 
         // Check if there was an error with the network
-        if taskError != nil {
-            error = TTransportError(error: .timedOut)
+        if let taskError = taskError {
+            let isTimeout = (taskError as? URLError)?.code == .timedOut
+            error = TTransportError(error: isTimeout ? .timedOut : .unknown,
+                                    message: taskError.localizedDescription)
             completed(self, error)
             return
         }
@@ -145,18 +155,13 @@ public class THTTPSessionTransport: TAsyncTransport {
           }
           
           // Allow factory to check
-          if error != nil {
-            do {
-              try self.factory.validateResponse(httpResponse, data: data)
-            } catch let validateError {
-              error = validateError
-            }
+          do {
+            try self.factory.validateResponse(httpResponse, data: data)
+          } catch let validateError {
+            error = validateError
           }
           
-          self.responseDataOffset = 0
-          if error != nil {
-            self.responseData = Data()
-          } else {
+          if error == nil {
             self.responseData = data ?? Data()
           }
           completed(self, error)
