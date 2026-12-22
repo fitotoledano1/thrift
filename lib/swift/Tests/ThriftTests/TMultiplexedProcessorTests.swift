@@ -63,38 +63,51 @@ class TMultiplexedProcessorTests: XCTestCase {
     transport.reset()
   }
 
-  func testExceptionMessageThrowsError() throws {
-    try proto.writeMessageBegin(name: "message", type: .exception, sequenceID: 1)
-    try transport.flush()
-    XCTAssertThrowsError(try sut.process(on: proto, outProtocol: proto)) { error in
-      guard case MultiplexedProcessor.Error.incompatibleMessageType(let type) = error else {
-        XCTFail()
-        return
-      }
-      XCTAssertEqual(type, .exception)
-    }
+  /// Checks that a message gets an exception for an answer, and that nothing of it is left.
+  private func assertAnswer(to name: String, type: TMessageType, is code: TApplicationError.Code,
+                            file: StaticString = #filePath, line: UInt = #line) throws {
+    let input = TMemoryBufferTransport { $0.reset(readBuffer: $1) }
+    let inProtocol = TBinaryProtocol(on: input)
+    try inProtocol.writeMessageBegin(name: name, type: type, sequenceID: 7)
+    try inProtocol.writeFieldValue("a", name: "argument", type: .string, id: 1)
+    try inProtocol.writeFieldStop()
+    try input.flush()
+    let output = TMemoryBufferTransport { $0.reset(readBuffer: $1) }
+    let outProtocol = TBinaryProtocol(on: output)
+    try sut.process(on: inProtocol, outProtocol: outProtocol)
+    XCTAssertEqual(input.bytesRemainingInBuffer, 0, file: file, line: line)
+
+    let answer = try outProtocol.readMessageBegin()
+    XCTAssertEqual(answer.0, name, file: file, line: line)
+    XCTAssertEqual(answer.1, .exception, file: file, line: line)
+    XCTAssertEqual(answer.2, 7, file: file, line: line)
+    let error = try TApplicationError.read(from: outProtocol)
+    XCTAssertEqual(error.error.thriftErrorCode, code.thriftErrorCode, file: file, line: line)
+    XCTAssertFalse(error.message?.isEmpty ?? true, file: file, line: line)
   }
 
-  func testReplyMessageThrowsError() throws {
-    try proto.writeMessageBegin(name: "message", type: .reply, sequenceID: 1)
-    try transport.flush()
-    XCTAssertThrowsError(try sut.process(on: proto, outProtocol: proto)) { error in
-      guard case MultiplexedProcessor.Error.incompatibleMessageType(let type) = error else {
-        XCTFail()
-        return
-      }
-      XCTAssertEqual(type, .reply)
-    }
+  func testAnswersAMessageOfAnotherType() throws {
+    try assertAnswer(to: "message", type: .reply, is: .invalidMessageType)
+    try assertAnswer(to: "message", type: .exception, is: .invalidMessageType)
   }
 
-  func testMissingDefaultProcessorThrowsError() throws {
-    try proto.writeMessageBegin(name: "message", type: .call, sequenceID: 1)
-    try transport.flush()
-    XCTAssertThrowsError(try sut.process(on: proto, outProtocol: proto)) { error in
-      guard case MultiplexedProcessor.Error.missingDefaultProcessor = error else {
-        XCTFail()
-        return
-      }
+  func testAnswersACallWithoutAServiceName() throws {
+    try assertAnswer(to: "message", type: .call, is: .invalidProtocol)
+  }
+
+  func testAnswersACallForAnUnknownService() throws {
+    try assertAnswer(to: "Calculator:message", type: .call, is: .internalError)
+  }
+
+  func testAnswersNoOneWayCall() throws {
+    for name in ["message", "Calculator:message"] {
+      transport.reset()
+      try proto.writeMessageBegin(name: name, type: .oneway, sequenceID: 7)
+      try proto.writeFieldStop()
+      try transport.flush()
+      let output = TMemoryBufferTransport()
+      try sut.process(on: proto, outProtocol: TBinaryProtocol(on: output))
+      XCTAssertTrue(output.writeBuffer.isEmpty)
     }
   }
 
@@ -132,18 +145,6 @@ class TMultiplexedProcessorTests: XCTestCase {
     try transport.flush()
     try sut.process(on: proto, outProtocol: proto)
     XCTAssertTrue(calculatorProcessor.processCalled)
-  }
-
-  func testMissingProcessorForMultiplexedMessageThrowsError() throws {
-    try proto.writeMessageBegin(name: "Calculator:message", type: .call, sequenceID: 1)
-    try transport.flush()
-    XCTAssertThrowsError(try sut.process(on: proto, outProtocol: proto)) { error in
-      guard case MultiplexedProcessor.Error.missingProcessor(let serviceName) = error else {
-        XCTFail()
-        return
-      }
-      XCTAssertEqual(serviceName, "Calculator")
-    }
   }
 
   func testCallMessageDoesNotThrowError() throws {

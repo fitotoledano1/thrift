@@ -35,12 +35,6 @@
  */
 public class MultiplexedProcessor: TProcessor {
 
-  enum Error: Swift.Error {
-    case incompatibleMessageType(TMessageType)
-    case missingProcessor(String)
-    case missingDefaultProcessor
-  }
-
   private var processors = [String: TProcessor]()
   private var defaultProcessor: TProcessor?
 
@@ -58,22 +52,42 @@ public class MultiplexedProcessor: TProcessor {
 
   public func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
     let message = try inProtocol.readMessageBegin()
-    guard message.1 == .call || message.1 == .oneway else { throw Error.incompatibleMessageType(message.1) }
-    if let separatorIndex = message.0.firstIndex(of: Character(.multiplexSeparator)) {
-      let serviceName = String(message.0.prefix(upTo: separatorIndex))
-      let messageName = String(message.0.suffix(from: message.0.index(after: separatorIndex)))
-      guard let processor = processors[serviceName] else { throw Error.missingProcessor(serviceName)}
-      let storedMessage = StoredMessage(message: (messageName, message.1, message.2), proto: inProtocol)
-      try processor.process(on: storedMessage, outProtocol: outProtocol)
+    let (name, type, sequenceID) = message
+    let error: TApplicationError
+
+    if type != .call && type != .oneway {
+      error = TApplicationError(error: .invalidMessageType,
+                                message: "Invalid message type for function \(name)")
+    } else if let separatorIndex = name.firstIndex(of: Character(.multiplexSeparator)) {
+      let serviceName = String(name.prefix(upTo: separatorIndex))
+      let messageName = String(name.suffix(from: name.index(after: separatorIndex)))
+      if let processor = processors[serviceName] {
+        let storedMessage = StoredMessage(message: (messageName, type, sequenceID),
+                                          proto: inProtocol)
+        return try processor.process(on: storedMessage, outProtocol: outProtocol)
+      }
+      error = TApplicationError(error: .internalError,
+                                message: "Service name not found: \(serviceName)")
+    } else if let processor = defaultProcessor {
+      return try processor.process(on: StoredMessage(message: message, proto: inProtocol),
+                                   outProtocol: outProtocol)
     } else {
-      guard let processor = defaultProcessor else { throw Error.missingDefaultProcessor }
-      // The processor reads the header itself.
-      try processor.process(on: StoredMessage(message: message, proto: inProtocol),
-                            outProtocol: outProtocol)
+      error = TApplicationError(error: .invalidProtocol,
+                                message: "Service name not found in message name: \(name)")
+    }
+
+    // No processor can take the call. Answer it and go on with the next one.
+    try inProtocol.skip(type: .struct)
+    try inProtocol.readMessageEnd()
+    if type != .oneway {
+      try outProtocol.writeException(messageName: name, sequenceID: sequenceID, ex: error)
+      try outProtocol.transport.flush()
     }
   }
 }
 
+/// The rest of a message whose header has been read. A processor that gets it reads
+/// the header again.
 private final class StoredMessage: TProtocolDecorator {
 
   private let message: (String, TMessageType, Int32)
