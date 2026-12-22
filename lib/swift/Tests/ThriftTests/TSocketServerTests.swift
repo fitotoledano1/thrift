@@ -216,6 +216,19 @@ class TSocketServerTests: XCTestCase {
     }
   }
 
+  func testServesAClientWhileOthersSendNothing() throws {
+    let (_, port) = try startServer()
+    run {
+      // Dispatch gives a concurrent queue 64 threads on Apple platforms.
+      let silent = (0..<70).map { _ in connectToLoopback(port: port) }
+      defer { silent.forEach { close($0) } }
+      usleep(200_000)
+      let start = Date()
+      XCTAssertEqual(try Client(port: port).echo("a"), "a")
+      XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+    }
+  }
+
   func testServesOthersAfterAClientResetsItsConnection() throws {
     let (_, port) = try startServer()
     run {

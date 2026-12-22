@@ -31,11 +31,37 @@ public let TSocketServerClientConnectionFinished = "TSocketServerClientConnectio
 public let TSocketServerProcessorKey = "TSocketServerProcessor"
 public let TSocketServerTransportKey = "TSocketServerTransport"
 
+/// Runs `body` on a thread of its own. Returns false if the process cannot have
+/// another thread, which Foundation's Thread does not tell.
+private func startThread(_ body: @escaping () -> Void) -> Bool {
+  final class Context {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+  }
+  let context = Unmanaged.passRetained(Context(body))
+  #if os(Linux)
+  var thread = pthread_t()
+  #else
+  var thread: pthread_t?
+  #endif
+  var attributes = pthread_attr_t()
+  pthread_attr_init(&attributes)
+  defer { pthread_attr_destroy(&attributes) }
+  pthread_attr_setdetachstate(&attributes, Int32(PTHREAD_CREATE_DETACHED))
+  let code = pthread_create(&thread, &attributes, { argument in
+    // This is an Optional on Linux, but not on Apple platforms.
+    let context = (argument as UnsafeMutableRawPointer?)!
+    Unmanaged<Context>.fromOpaque(context).takeRetainedValue().body()
+    return nil
+  }, context.toOpaque())
+  if code != 0 {
+    context.release()
+  }
+  return code == 0
+}
+
 open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processor: TProcessor> {
   var socketFileHandle: FileHandle
-  var processingQueue =  DispatchQueue(label: "TSocketServer.processing",
-                                       qos: .background,
-                                       attributes: .concurrent)
   let processor: Processor
   private let acceptQueue = DispatchQueue(label: "TSocketServer.accept")
   private var acceptSource: DispatchSourceRead?
@@ -188,9 +214,11 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   }
 
   func connectionAccepted(_ clientSocket: FileHandle) {
-    // Now that we have a client connected, handle the request on queue
-    processingQueue.async {
-      self.handleClientConnection(clientSocket)
+    // A thread of its own, as in the TThreadedServer of the other languages: a client keeps it
+    // until it leaves, and dispatch has a limited number of threads.
+    if !startThread({ self.handleClientConnection(clientSocket) }) {
+      print("TSocketServer: Could not start a thread for a client")
+      close(clientSocket)
     }
   }
 
