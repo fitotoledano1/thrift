@@ -28,8 +28,8 @@ import Foundation
 @testable import Thrift
 
 /// Works like the processors that the compiler generates. "echo" returns its
-/// argument, "fail" throws an error that the service does not declare, and any
-/// other name is an unknown method.
+/// argument, "slow" does so after 0.3 seconds, "fail" throws an error that the
+/// service does not declare, and any other name is an unknown method.
 private class EchoProcessor: TProcessor {
   struct HandlerError: Error { }
 
@@ -47,7 +47,10 @@ private class EchoProcessor: TProcessor {
     try inProtocol.readMessageEnd()
 
     switch name {
-    case "echo":
+    case "echo", "slow":
+      if name == "slow" {
+        usleep(300_000)
+      }
       try outProtocol.writeMessageBegin(name: name, type: .reply, sequenceID: sequenceID)
       try outProtocol.writeFieldValue(argument, name: "success", type: .string, id: 0)
       try outProtocol.writeFieldStop()
@@ -86,6 +89,10 @@ private class Client {
 
   func echo(_ argument: String) throws -> String {
     try send("echo", argument)
+    return try receive()
+  }
+
+  func receive() throws -> String {
     try proto.readResultMessageBegin()
     _ = try proto.readFieldBegin()
     let result: String = try proto.read()
@@ -114,6 +121,12 @@ private func processorTime() -> Double {
   return Double(clock()) / Double(CLOCKS_PER_SEC)
 }
 
+#if os(Linux)
+private func autoreleasepool(_ body: () throws -> Void) rethrows {
+  try body()
+}
+#endif
+
 /// Waits until `condition` is true, for 5 seconds at the most.
 private func eventually(_ condition: () -> Bool) -> Bool {
   for _ in 0..<500 {
@@ -139,15 +152,23 @@ private class ObservedServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, Ec
 class TSocketServerTests: XCTestCase {
   private typealias Server = TSocketServer<TBinaryProtocol, TBinaryProtocol, EchoProcessor>
 
-  private func startServer() throws -> (Server, port: Int) {
-    let server = try Server(port: 0, inProtocol: TBinaryProtocol.self,
+  private var servers = [Server]()
+
+  override func tearDown() {
+    servers.forEach { $0.stop() }
+    servers = []
+  }
+
+  private func startServer(port: Int = 0) throws -> (Server, port: Int) {
+    let server = try Server(port: port, inProtocol: TBinaryProtocol.self,
                             outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
+    servers.append(server)
     return (server, localPort(of: server.socketFileHandle.fileDescriptor))
   }
 
-  private func startServer(path: String) throws -> Server {
-    return try Server(path: path, inProtocol: TBinaryProtocol.self,
-                      outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
+  private func startServer(path: String) throws {
+    servers.append(try Server(path: path, inProtocol: TBinaryProtocol.self,
+                              outProtocol: TBinaryProtocol.self, processor: EchoProcessor()))
   }
 
   /// Runs `clients` on another thread and fails the test if they take more than
@@ -165,14 +186,47 @@ class TSocketServerTests: XCTestCase {
     wait(for: [finished], timeout: limit)
   }
 
-  func testInit() throws {
-    XCTAssertNoThrow(try startServer())
+  func testStopEndsConnectionsAndFreesThePort() throws {
+    let (server, port) = try startServer()
+    run {
+      let client = try Client(port: port)
+      XCTAssertEqual(try client.echo("a"), "a")
+      server.stop()
+      XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
+      XCTAssertThrowsError(try Client(port: port)) { assertCode(of: $0, is: .notOpen) }
+
+      let (_, samePort) = try self.startServer(port: port)
+      XCTAssertEqual(samePort, port)
+      XCTAssertEqual(try Client(port: port).echo("b"), "b")
+    }
+  }
+
+  func testStopLetsACallFinish() throws {
+    let (server, port) = try startServer()
+    run {
+      let client = try Client(port: port)
+      try client.send("slow", "a")
+      usleep(100_000)
+      server.stop()
+      XCTAssertEqual(try client.receive(), "a")
+      XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
+    }
+  }
+
+  func testStopReleasesTheServer() throws {
+    weak var server: Server?
+    try autoreleasepool {
+      server = try startServer().0
+      XCTAssertNotNil(server, "a server runs until it is stopped")
+      servers.removeLast().stop()
+    }
+    XCTAssertTrue(eventually { server == nil })
   }
 
   func testServesClientsOnAPath() throws {
     let path = "/tmp/thrift-\(UUID().uuidString)"
     defer { unlink(path) }
-    _ = try startServer(path: path)
+    try startServer(path: path)
     run {
       XCTAssertEqual(try Client(TSocketTransport(path: path)).echo("a"), "a")
     }
@@ -181,7 +235,7 @@ class TSocketServerTests: XCTestCase {
   func testLeavesConnectionsOfOtherFileHandlesAlone() throws {
     let path = "/tmp/thrift-\(UUID().uuidString)"
     defer { unlink(path) }
-    _ = try startServer(path: path)
+    try startServer(path: path)
 
     // Another part of the program accepts a connection with a FileHandle of its own.
     var ends: [Int32] = [-1, -1]
@@ -303,6 +357,7 @@ class TSocketServerTests: XCTestCase {
   func testAnswersAreSentWithoutDelay() throws {
     let server = try ObservedServer(port: 0, inProtocol: TBinaryProtocol.self,
                                     outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
+    defer { server.stop() }
     server.willServe = { XCTAssertTrue(sendsWithoutDelay($0.fileDescriptor)) }
     let port = localPort(of: server.socketFileHandle.fileDescriptor)
     run {

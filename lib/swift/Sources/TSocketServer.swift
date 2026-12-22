@@ -69,6 +69,13 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   /// doubles up to 1000, as in the C++ library.
   private var acceptPause: useconds_t = 0
 
+  private let lock = NSLock()
+  /// The descriptors of the connected clients. The lock guards this and isStopped.
+  private var clients = Set<Int32>()
+  private var isStopped = false
+  /// Gets a signal when the listening socket is closed.
+  private let listenerClosed = DispatchSemaphore(value: 0)
+
   public init(port: Int,
               inProtocol: InProtocol.Type,
               outProtocol: OutProtocol.Type,
@@ -166,12 +173,33 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       print("TSocketServer: Listening on unix path \(path)")
   }
   
+  /// Stops the server, which runs until then. It accepts no more clients, and when
+  /// this returns, its port is free again. A client still gets the answer to a call
+  /// that the server is working on, and then its connection ends.
+  public func stop() {
+    let isRunning: Bool = lock.withLock {
+      defer { isStopped = true }
+      // The next read finds the end of the connection.
+      clients.forEach { shutdown($0, Int32(SHUT_RD)) }
+      return !isStopped
+    }
+    if isRunning {
+      acceptSource?.cancel()
+      listenerClosed.wait()
+    }
+  }
+
   /// Accepts a client whenever one is waiting.
   private func startAccepting() {
     let listener = socketFileHandle.fileDescriptor
     _ = fcntl(listener, F_SETFL, fcntl(listener, F_GETFL) | O_NONBLOCK)
     let source = DispatchSource.makeReadSource(fileDescriptor: listener, queue: acceptQueue)
+    // These keep the server alive until it is stopped.
     source.setEventHandler { self.acceptClient(from: listener) }
+    source.setCancelHandler {
+      self.close(self.socketFileHandle)
+      self.listenerClosed.signal()
+    }
     source.resume()
     acceptSource = source
   }
@@ -205,10 +233,13 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   }
 
   func connectionAccepted(_ clientSocket: FileHandle) {
+    let descriptor = clientSocket.fileDescriptor
+    lock.withLock { _ = clients.insert(descriptor) }
     // A thread of its own, as in the TThreadedServer of the other languages: a client keeps it
     // until it leaves, and dispatch has a limited number of threads.
-    if !startThread({ self.handleClientConnection(clientSocket) }) {
+    if !startThread({ self.handleClientConnection(clientSocket, descriptor) }) {
       print("TSocketServer: Could not start a thread for a client")
+      lock.withLock { _ = clients.remove(descriptor) }
       close(clientSocket)
     }
   }
@@ -217,18 +248,19 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     return TFileHandleTransport(fileHandle: fileHandle)
   }
 
-  func handleClientConnection(_ clientSocket: FileHandle) {
+  private func handleClientConnection(_ clientSocket: FileHandle, _ descriptor: Int32) {
     let transport = createTransport(fileHandle: clientSocket)
     let inProtocol = InProtocol(on: transport)
     let outProtocol = OutProtocol(on: transport)
 
     do {
-      while true {
+      while lock.withLock({ !isStopped }) {
         try processor.process(on: inProtocol, outProtocol: outProtocol)
       }
     } catch let error {
       print("Error processing request: \(error)")
     }
+    lock.withLock { _ = clients.remove(descriptor) }
     try? transport.close()
     close(clientSocket)
     DispatchQueue.main.async {
@@ -240,14 +272,13 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     }
   }
 
-  /// Closes `clientSocket`. A program can keep the transport, so its connection
-  /// does not end by itself.
-  private func close(_ clientSocket: FileHandle) {
+  /// Closes `socket` even if the program still has a reference to it.
+  private func close(_ socket: FileHandle) {
     if #available(macOS 10.15.4, iOS 13.4, watchOS 6.2, tvOS 13.4, *) {
       // closeFile() stops the process if this fails.
-      try? clientSocket.close()
+      try? socket.close()
     } else {
-      clientSocket.closeFile()
+      socket.closeFile()
     }
   }
 }
