@@ -474,7 +474,7 @@ public class TJSONProtocol: TProtocol {
         }
 
         let buf = try readJsonString(skipContext: false)
-        guard let name = String(bytes: buf, encoding: .utf8) else {
+        guard let name = String(utf8: buf) else {
             throw TProtocolError(error: .invalidData, message: "Invalid message name")
         }
         guard let type = TMessageType(rawValue: try readJsonInteger(as: Int32.self)) else {
@@ -576,7 +576,7 @@ public class TJSONProtocol: TProtocol {
 
     public func read() throws -> String {
         let buf = try readJsonString(skipContext: false)
-        guard let str = String(bytes: buf, encoding: .utf8) else {
+        guard let str = String(utf8: buf) else {
             throw TProtocolError(error: .invalidData, message: "Cannot convert bytes to string")
         }
         return str

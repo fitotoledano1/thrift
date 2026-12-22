@@ -99,6 +99,45 @@ class TProtocolTests: XCTestCase {
     }
   }
 
+  /// Passes a value through all protocols, one after the other, and checks that none of them
+  /// reads a value from input that ends too early.
+  private func assertRoundTrip<T: TSerializable & Equatable>(_ value: T,
+                                                             line: UInt = #line) throws {
+    var result = value
+    for proto in protocols {
+      try result.write(to: proto)
+      let data = transport.writeBuffer
+      for size in 0..<data.count {
+        transport.reset(readBuffer: data.prefix(size))
+        XCTAssertThrowsError(try T.read(from: type(of: proto).init(on: transport)),
+                             "\(proto) \(size)", line: line)
+      }
+      transport.reset(readBuffer: data)
+      result = try T.read(from: proto)
+      XCTAssertEqual(result, value, "\(proto)", line: line)
+      XCTAssertEqual(transport.bytesRemainingInBuffer, 0, "\(proto)", line: line)
+    }
+  }
+
+  func testExtremeValuesPassThroughAllProtocols() throws {
+    try assertRoundTrip(TList<Bool>([true, false]))
+    try assertRoundTrip(TList<Int8>([.min, -1, 0, .max]))
+    try assertRoundTrip(TList<Int16>([.min, -1, 0, .max]))
+    try assertRoundTrip(TList<Int32>([.min, -1, 0, .max]))
+    try assertRoundTrip(TList<Int64>([.min, -1, 0, .max]))
+    try assertRoundTrip(TList<Double>([-.infinity, -.greatestFiniteMagnitude, -0.0, 0.1,
+                                       .leastNonzeroMagnitude, .infinity]))
+    try assertRoundTrip(TList<String>(["", "\0\u{1F}\"\\/\r\n\u{7F}", "\u{FFFD}\u{FFFF}\u{10FFFF}",
+                                       "\u{FEFF}starts with a byte order mark"]))
+    try assertRoundTrip(TList<Data>([Data(), Data([0]), Data([0, 0xFF]), Data(0...255)]))
+    try assertRoundTrip(TList<UUID>([UUID(uuidString: "00000000-0000-0000-0000-000000000000")!,
+                                     UUID(uuidString: "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF")!]))
+    try assertRoundTrip(TMap<Int64, TSet<Int8>>([.min: [], .max: [.min, .max]]))
+    try assertRoundTrip(TMap<Double, TMap<String, Bool>>([-.infinity: [:], 0.1: ["\"": true]]))
+    try assertRoundTrip(TMap<Bool, TList<TList<Int32>>>([true: [[], [1]], false: []]))
+    try assertRoundTrip(TMap<UUID, String>([UUID(): "text"]))
+  }
+
   func testReadsTheNextReplyAfterAnException() throws {
     for proto in protocols {
       try proto.writeException(messageName: "f", sequenceID: 1,

@@ -77,7 +77,7 @@ public class TBinaryProtocol: TProtocol {
   }
 
   func readStringBody(_ size: Int) throws -> String {
-    guard let str = String(data: try readBytes(size), encoding: .utf8) else {
+    guard let str = String(utf8: try readBytes(size)) else {
       throw TProtocolError(error: .invalidData, message: "Couldn't encode UTF-8 from data read")
     }
     return str

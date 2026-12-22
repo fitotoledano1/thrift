@@ -350,8 +350,7 @@ public class TCompactProtocol: TProtocol {
   public func readFieldEnd() throws { }
   
   public func read() throws -> String {
-    let data = try readBinary(try readSize())
-    guard let str = String(data: data, encoding: .utf8) else {
+    guard let str = String(utf8: try readBinary(try readSize())) else {
       throw TProtocolError(error: .invalidData, message: "Couldn't encode UTF-8 from data read")
     }
     return str

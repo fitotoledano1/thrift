@@ -251,6 +251,7 @@ class TBinaryProtocolTests: XCTestCase {
   func testTextThatIsNotUtf8IsRejected() {
     let bytes: [UInt8] = [0, 0, 0, 2, 0xC3, 0x28]
     assertInvalidData(try makeProtoWithBytes(bytes).read() as String)
+    assertInvalidData(try makeProtoWithBytes([0, 0, 0, 4, 0xEF, 0xBB, 0xBF, 0xC3]).read() as String)
     assertInvalidData(try makeProtoWithBytes([0x80, 1, 0, 1] + bytes + [0, 0, 0, 7])
       .readMessageBegin())
     assertInvalidData(try makeProtoWithBytes(bytes + [1, 0, 0, 0, 7]).readMessageBegin())

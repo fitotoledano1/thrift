@@ -230,6 +230,22 @@ public extension TProtocol {
   }
 }
 
+extension String {
+  /// The text of UTF-8 bytes, or nil if they are not valid. Foundation leaves out a byte order
+  /// mark at the start; this keeps it.
+  init?<Bytes: Collection>(utf8 bytes: Bytes) where Bytes.Element == UInt8 {
+    guard bytes.starts(with: [0xEF, 0xBB, 0xBF]) else {
+      self.init(bytes: bytes, encoding: .utf8)
+      return
+    }
+    self.init(decoding: bytes, as: UTF8.self)
+    // Bytes that are not valid have been replaced.
+    guard self.utf8.elementsEqual(bytes) else {
+      return nil
+    }
+  }
+}
+
 extension UUID {
   /// The 16 bytes of a uuid on the wire: big-endian ("network") order, which
   /// is the order of its string form and of `uuid_t`.
