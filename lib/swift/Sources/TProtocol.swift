@@ -114,7 +114,7 @@ public extension TProtocol {
 
   func validateValue(_ value: Any?, named name: String) throws {
     if value == nil {
-      throw TProtocolError(error: .unknown, message: "Missing required value for field: \(name)")
+      throw TProtocolError(error: .invalidData, message: "Missing required value for field: \(name)")
     }
   }
   
