@@ -90,6 +90,26 @@ private class Client {
   }
 }
 
+/// Sets the number of descriptors that the process may have, and returns the former one.
+private func limitDescriptors(to number: rlim_t) -> rlim_t {
+  #if os(Linux)
+  let resource = __rlimit_resource_t(RLIMIT_NOFILE.rawValue)
+  #else
+  let resource = RLIMIT_NOFILE
+  #endif
+  var limit = rlimit()
+  getrlimit(resource, &limit)
+  let former = limit.rlim_cur
+  limit.rlim_cur = number
+  setrlimit(resource, &limit)
+  return former
+}
+
+/// The processor time that the process has used so far, in seconds.
+private func processorTime() -> Double {
+  return Double(clock()) / Double(CLOCKS_PER_SEC)
+}
+
 /// Waits until `condition` is true, for 5 seconds at the most.
 private func eventually(_ condition: () -> Bool) -> Bool {
   for _ in 0..<500 {
@@ -170,6 +190,29 @@ class TSocketServerTests: XCTestCase {
       }
       XCTAssertTrue(eventually { openDescriptors() < before + 10 },
                     "\(openDescriptors() - before) descriptors more than before")
+    }
+  }
+
+  func testAcceptsClientsAgainOnceDescriptorsAreFree() throws {
+    let (_, port) = try startServer()
+    run {
+      XCTAssertEqual(try Client(port: port).echo("a"), "a")
+
+      let limit = limitDescriptors(to: rlim_t(openDescriptors() + 20))
+      var clients = [Int32]()
+      repeat {
+        clients.append(connectToLoopback(port: port))
+      } while clients.last! >= 0
+      // The server has no descriptor for the last of them. It must not try again all the time.
+      usleep(100_000)
+      let before = processorTime()
+      usleep(300_000)
+      let used = processorTime() - before
+      clients.forEach { close($0) }
+      _ = limitDescriptors(to: limit)
+
+      XCTAssertLessThan(used, 0.15)
+      XCTAssertEqual(try Client(port: port).echo("b"), "b")
     }
   }
 

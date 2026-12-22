@@ -37,6 +37,11 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
                                        qos: .background,
                                        attributes: .concurrent)
   let processor: Processor
+  private let acceptQueue = DispatchQueue(label: "TSocketServer.accept")
+  private var acceptSource: DispatchSourceRead?
+  /// How many milliseconds to wait after accept has failed. It starts at 5 and
+  /// doubles up to 1000, as in the C++ library.
+  private var acceptPause: useconds_t = 0
 
   public init(port: Int,
               inProtocol: InProtocol.Type,
@@ -99,8 +104,7 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     
     print("TSocketServer: Listening on TCP port \(port)")
     
-    // tell socket to listen
-    acceptConnectionInBackgroundAndNotify(handle: socketFileHandle)
+    startAccepting()
   }
 
   public init(path: String,
@@ -140,30 +144,54 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
           throw TTransportError(error: .notOpen, message: "Could not create socket")
       }
 
-      // tell socket to listen
-      acceptConnectionInBackgroundAndNotify(handle: socketFileHandle)
+      startAccepting()
 
       print("TSocketServer: Listening on unix path \(path)")
   }
   
-  private func acceptConnectionInBackgroundAndNotify(handle: FileHandle) {
-    DispatchQueue(label: "TSocketServer.connectionAccept").async {
-      let acceptedFD = accept(handle.fileDescriptor, nil, nil)
-      TSocketTransport.sendWithoutDelay(on: acceptedFD)
-      DispatchQueue.main.async {
-        self.connectionAccepted(FileHandle(fileDescriptor: acceptedFD, closeOnDealloc: true))
+  /// Accepts a client whenever one is waiting.
+  private func startAccepting() {
+    let listener = socketFileHandle.fileDescriptor
+    _ = fcntl(listener, F_SETFL, fcntl(listener, F_GETFL) | O_NONBLOCK)
+    let source = DispatchSource.makeReadSource(fileDescriptor: listener, queue: acceptQueue)
+    source.setEventHandler { self.acceptClient(from: listener) }
+    source.resume()
+    acceptSource = source
+  }
+
+  private func acceptClient(from listener: Int32) {
+    let client = accept(listener, nil, nil)
+    guard client >= 0 else {
+      return acceptFailed(errno)
+    }
+    acceptPause = 0
+    // On Apple platforms, the client's socket takes O_NONBLOCK from the listening one.
+    _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
+    TSocketTransport.sendWithoutDelay(on: client)
+    connectionAccepted(FileHandle(fileDescriptor: client, closeOnDealloc: true))
+  }
+
+  private func acceptFailed(_ code: Int32) {
+    switch code {
+    case EAGAIN, EINTR, ECONNABORTED, EPROTO:
+      // The client has left before it was accepted. Others can follow.
+      break
+    default:
+      // The process is out of descriptors or memory, for example. The client goes on
+      // waiting, so without a pause the server would try again all the time.
+      if acceptPause == 0 {
+        print("TSocketServer: Could not accept a client: \(String(cString: strerror(code)))")
       }
+      acceptPause = min(max(acceptPause * 2, 5), 1000)
+      usleep(acceptPause * 1000)
     }
   }
-  
+
   func connectionAccepted(_ clientSocket: FileHandle) {
     // Now that we have a client connected, handle the request on queue
     processingQueue.async {
       self.handleClientConnection(clientSocket)
     }
-
-    // continue accepting connections
-    acceptConnectionInBackgroundAndNotify(handle: socketFileHandle)
   }
 
   open func createTransport(fileHandle: FileHandle) -> TTransport {
