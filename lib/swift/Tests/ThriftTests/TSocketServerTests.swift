@@ -92,8 +92,8 @@ private class Client {
     return try receive()
   }
 
-  func receive() throws -> String {
-    try proto.readResultMessageBegin()
+  func receive(_ name: String = "echo") throws -> String {
+    try proto.readResultMessageBegin(name: name, sequenceID: 0)
     _ = try proto.readFieldBegin()
     let result: String = try proto.read()
     _ = try proto.readFieldBegin()
@@ -239,7 +239,7 @@ class TSocketServerTests: XCTestCase {
       try client.send("slow", "a")
       usleep(100_000)
       server.stop()
-      XCTAssertEqual(try client.receive(), "a")
+      XCTAssertEqual(try client.receive("slow"), "a")
       XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
     }
   }

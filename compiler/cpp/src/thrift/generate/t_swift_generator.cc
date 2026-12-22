@@ -2232,9 +2232,10 @@ void t_swift_generator::generate_swift_service_client_recv_function_implementati
 
     block_open(out);
 
-    // check for an exception
+    // check for an exception, and that the reply belongs to this call
 
-    indent(out) << "try inProtocol.readResultMessageBegin() " << '\n';
+    indent(out) << "try inProtocol.readResultMessageBegin(name: \"" << tfunction->get_name() << "\", "
+                << "sequenceID: 0)" << '\n';
 
     string resultname = function_result_helper_struct_type(tservice, tfunction);
     indent(out);

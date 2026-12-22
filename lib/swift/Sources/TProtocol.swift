@@ -118,14 +118,42 @@ public extension TProtocol {
     }
   }
   
+  @available(*, deprecated, message: "Takes the reply to any call. Generate the code again.")
   func readResultMessageBegin() throws {
-    let (_, type, _) = try readMessageBegin();
-    if type == .exception {
+    _ = try readReplyHeader()
+  }
+
+  /// Reads the header of the reply to the call `sequenceID` of the function `name`. Throws the
+  /// error that the server has answered with instead. A message that is not the reply to this call
+  /// is skipped, and makes the call fail.
+  func readResultMessageBegin(name: String, sequenceID: Int32) throws {
+    let (replyName, type, replyID) = try readReplyHeader()
+    let mismatch: TApplicationError
+    if type != .reply {
+      mismatch = TApplicationError(error: .invalidMessageType,
+                                   message: "\(name) failed: invalid message type")
+    } else if replyName != name {
+      mismatch = TApplicationError(error: .wrongMethodName(methodName: replyName),
+                                   message: "\(name) failed: wrong method name")
+    } else if replyID != sequenceID {
+      mismatch = TApplicationError(error: .badSequenceId,
+                                   message: "\(name) failed: out of sequence response")
+    } else {
+      return
+    }
+    try skip(type: .struct)
+    try readMessageEnd()
+    throw mismatch
+  }
+
+  private func readReplyHeader() throws -> (String, TMessageType, Int32) {
+    let header = try readMessageBegin()
+    if header.1 == .exception {
       let x = try readException()
       try readMessageEnd()
       throw x
     }
-    return
+    return header
   }
   
   func readException() throws -> TApplicationError {

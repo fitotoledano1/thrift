@@ -183,7 +183,7 @@ class TProtocolTests: XCTestCase {
                                ex: TApplicationError(error: .internalError, message: "failed"))
       try writeMessage(to: proto)
       turnAround()
-      XCTAssertThrowsError(try proto.readResultMessageBegin()) { error in
+      XCTAssertThrowsError(try proto.readResultMessageBegin(name: "f", sequenceID: 1)) { error in
         XCTAssertEqual((error as? TApplicationError)?.message, "failed", "\(proto)")
       }
       XCTAssertEqual(try readMessage(from: proto), "f", "\(proto)")
