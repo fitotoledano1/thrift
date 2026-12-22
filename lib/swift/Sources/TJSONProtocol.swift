@@ -785,7 +785,8 @@ public class TJSONProtocol: TProtocol {
      This base context does nothing
      */
     class JSONBaseContext {
-        var proto: TJSONProtocol
+        // Unowned, since the protocol owns its contexts and its reader.
+        unowned let proto: TJSONProtocol
 
         init(on proto: TJSONProtocol) {
             self.proto = proto
@@ -899,7 +900,7 @@ public class TJSONProtocol: TProtocol {
     class LookaheadReader {
         private var byteData: UInt8?
         private var hasData: Bool = false
-        var proto: TJSONProtocol
+        unowned let proto: TJSONProtocol
 
         init(on proto: TJSONProtocol) {
             self.proto = proto
