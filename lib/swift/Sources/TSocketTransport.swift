@@ -75,58 +75,62 @@ extension in_addr {
   /// currently CF[Read|Write]Stream's can't cast to [Input|Output]Streams which breaks things
 #else
 extension Stream.PropertyKey {
-  static let SSLPeerTrust = Stream.PropertyKey(kCFStreamPropertySSLPeerTrust as String)
+  static let SSLContext = Stream.PropertyKey(kCFStreamPropertySSLContext as String)
 }
 
 /// TCFSocketTransport, uses CFSockets and (NS)Stream's
 public class TCFSocketTransport: TStreamTransport {
-    public init?(hostname: String, port: Int, secure: Bool = false) {
-    
-    var inputStream: InputStream
-    var outputStream: OutputStream
-    
-    var readStream:  Unmanaged<CFReadStream>?
-    var writeStream:  Unmanaged<CFWriteStream>?
-    CFStreamCreatePairWithSocketToHost(kCFAllocatorDefault,
-                                       hostname as CFString,
-                                       UInt32(port),
-                                       &readStream,
-                                       &writeStream)
-    
-    if let readStream = readStream?.takeRetainedValue(),
-      let writeStream = writeStream?.takeRetainedValue() {
-        CFReadStreamSetProperty(readStream, .shouldCloseNativeSocket, kCFBooleanTrue)
-        CFWriteStreamSetProperty(writeStream, .shouldCloseNativeSocket, kCFBooleanTrue)
-      
-        if secure {
-            CFReadStreamSetProperty(readStream, .socketSecurityLevel, StreamSocketSecurityLevel.negotiatedSSL.rawValue as CFString)
-            CFWriteStreamSetProperty(writeStream, .socketSecurityLevel, StreamSocketSecurityLevel.negotiatedSSL.rawValue as CFString)
-        }
-
-      inputStream = readStream as InputStream
-      inputStream.schedule(in: .current, forMode: .default)
-      inputStream.open()
-      
-      outputStream = writeStream as OutputStream
-      outputStream.schedule(in: .current, forMode: .default)
-      outputStream.open()
-      
-    } else {
-      
-      if readStream != nil {
-        readStream?.release()
-      }
-      if writeStream != nil {
-        writeStream?.release()
-      }
-      super.init(inputStream: nil, outputStream: nil)
+  /// - parameter secure: whether to use TLS, see `openStreams`
+  public init?(hostname: String, port: Int, secure: Bool = false) {
+    let streams = TCFSocketTransport.openStreams(hostname: hostname, port: port, secure: secure)
+    super.init(inputStream: streams?.input, outputStream: streams?.output)
+    guard streams != nil else {
       return nil
     }
-    
-    super.init(inputStream: inputStream, outputStream: outputStream)
-    
+
+    // Without a delegate, a read or a write waits forever once the connection fails.
     self.input?.delegate = self
     self.output?.delegate = self
+  }
+
+  /// Opens a pair of streams to `hostname`. Once they have a delegate, the first read
+  /// or write reports a connection that fails.
+  ///
+  /// - parameter secure: whether to use TLS. It then takes version 1.2, the latest
+  ///                     that these streams support, and a server whose certificate
+  ///                     the system trusts for `hostname`.
+  static func openStreams(hostname: String, port: Int,
+                          secure: Bool) -> (input: InputStream, output: OutputStream)? {
+    guard let port = UInt16(exactly: port) else {
+      return nil
+    }
+    var readStream: Unmanaged<CFReadStream>?
+    var writeStream: Unmanaged<CFWriteStream>?
+    CFStreamCreatePairWithSocketToHost(kCFAllocatorDefault, hostname as CFString, UInt32(port),
+                                       &readStream, &writeStream)
+    guard let input = readStream?.takeRetainedValue() as InputStream?,
+      let output = writeStream?.takeRetainedValue() as OutputStream? else {
+        return nil
+    }
+    CFReadStreamSetProperty(input, .shouldCloseNativeSocket, kCFBooleanTrue)
+    CFWriteStreamSetProperty(output, .shouldCloseNativeSocket, kCFBooleanTrue)
+
+    if secure {
+      let level = StreamSocketSecurityLevel.negotiatedSSL.rawValue
+      // Both streams share the context.
+      guard input.setProperty(level, forKey: .socketSecurityLevelKey),
+        output.setProperty(level, forKey: .socketSecurityLevelKey),
+        let context = output.property(forKey: .SSLContext),
+        SSLSetProtocolVersionMin(context as! SSLContext, .tlsProtocol12) == errSecSuccess else {
+          return nil
+      }
+    }
+
+    input.schedule(in: .current, forMode: .default)
+    input.open()
+    output.schedule(in: .current, forMode: .default)
+    output.open()
+    return (input, output)
   }
 }
 

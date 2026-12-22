@@ -157,6 +157,7 @@ that field is an Optional in Swift: otherwise nobody could construct a value.
 #### Library
 ##### Transports
 - [x] TSocketTransport - CFSocket and PosixSocket variants available. CFSocket variant only currently available for Darwin platforms
+- [x] TSSLSocketTransport - TLS 1.2 over TCP, checks the certificate and the host name. Currently only available for Darwin platforms
 - [x] THTTPTransport - Currently only available for Darwin platforms, Swift Foundation URLSession implementation needs completion on linux.
 - [x] TSocketServer - Uses CFSockets only for binding, should be working on linux
 - [x] TFramedTransport
