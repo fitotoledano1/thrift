@@ -122,6 +122,55 @@ class THTTPSessionTransportTests: XCTestCase {
     XCTAssertEqual(checked, [200, 500])
   }
 
+  func testLimitsTheSizeOfTheResponse() throws {
+    let transport = try connect(to: [ok("abcde"), ok("abcdef")])
+    transport.configuration.maxMessageSize = 5
+    try transport.flush()
+    XCTAssertEqual(try transport.readAll(size: 5), Data("abcde".utf8))
+    XCTAssertThrowsError(try transport.flush()) {
+      assertCode(of: $0, is: .sizeLimit(limit: 5, got: 6))
+    }
+    XCTAssertEqual(try transport.read(size: 1), Data())
+  }
+
+  func testStopsReadingAResponseThatIsTooLarge() throws {
+    try stopsReading(header: "Content-Length: \(1 << 30)\r\n")
+  }
+
+  #if !os(Linux)
+  // On Linux, URLSession does not tell how much of such a response has arrived.
+  func testStopsReadingATooLargeResponseOfUnknownSize() throws {
+    try stopsReading(header: "")
+  }
+  #endif
+
+  /// Lets a server send up to 1 GiB in 5 seconds, as long as the client reads it.
+  private func stopsReading(header: String) throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    self.listener = listener
+    Thread.detachNewThread {
+      let server = TSocketTransport(socketDescriptor: accept(listener, nil, nil))
+      readRequest(from: server.socketDescriptor)
+      do {
+        let start = "HTTP/1.1 200 OK\r\nConnection: close\r\n\(header)\r\n"
+        try server.write(data: Data(start.utf8))
+        for _ in 0..<1024 {
+          try server.write(data: Data(count: 1 << 20))
+          usleep(5_000)
+        }
+      } catch {
+        // The client has ended the connection.
+      }
+    }
+    let transport = newTransport(port: port)
+    transport.configuration.maxMessageSize = 1 << 20
+    let before = peakMemory()
+    XCTAssertThrowsError(try transport.flush()) {
+      assertCode(of: $0, is: .sizeLimit(limit: 1 << 20, got: 0))
+    }
+    XCTAssertLessThan(peakMemory() - before, 500 << 20)
+  }
+
   func testThrowsTheReasonOfAFailure() throws {
     // The first response is cut short, and nothing listens for the second request.
     let transport = try connect(to: ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc"])
