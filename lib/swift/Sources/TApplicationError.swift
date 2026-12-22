@@ -49,8 +49,8 @@ public struct TApplicationError : TError {
       case 5:  self = .missingResult(methodName: nil)
       case 6:  self = .internalError
       case 7:  self = .protocolError
-      case 8:  self = .invalidProtocol
-      case 9:  self = .invalidTransform
+      case 8:  self = .invalidTransform
+      case 9:  self = .invalidProtocol
       case 10: self = .unsupportedClientType
       default: self = .unknown
       }
@@ -65,8 +65,8 @@ public struct TApplicationError : TError {
       case .missingResult:          return 5
       case .internalError:          return 6
       case .protocolError:          return 7
-      case .invalidProtocol:        return 8
-      case .invalidTransform:       return 9
+      case .invalidTransform:       return 8
+      case .invalidProtocol:        return 9
       case .unsupportedClientType:  return 10
       }
     }
