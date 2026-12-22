@@ -402,7 +402,7 @@ public class TJSONProtocol: TProtocol {
      Read in a JSON string containing base-64 encoded data and decode it.
      */
     func readJsonBase64() throws -> [UInt8] {
-        var b = try readJsonString(skipContext: false)
+        let b = try readJsonString(skipContext: false)
         var len = b.count
         var off = 0
         var size = 0
@@ -411,11 +411,13 @@ public class TJSONProtocol: TProtocol {
         while( (len > 0) && (b[len - 1] == "=".asciiBytes()[0]) ) {
             len -= 1
         }
+        // Not decoded in place: every write to an array that is also being read copies it.
+        var result = [UInt8](repeating: 0, count: len)
 
         // Read & decode full byte triplets = 4 source bytes
         while (len > 4) {
             // Decode 4 bytes at a time
-            TBase64Utils.decode(src: b, srcOff: off, len: 4, dst: &b, dstOff: size) // Nb: decode in place
+            TBase64Utils.decode(src: b, srcOff: off, len: 4, dst: &result, dstOff: size)
             off += 4
             len -= 4
             size += 3
@@ -425,11 +427,11 @@ public class TJSONProtocol: TProtocol {
         // (invalid base64 but legal for skip of reqular string exType)
         if (len > 1) {
             // Decode remainder
-            TBase64Utils.decode(src: b, srcOff: off, len: len, dst: &b, dstOff: size) // NB: decode in place
+            TBase64Utils.decode(src: b, srcOff: off, len: len, dst: &result, dstOff: size)
             size += len - 1
         }
 
-        let result: [UInt8] = Array(b[0..<size])
+        result.removeLast(result.count - size)
         return result
     }
 

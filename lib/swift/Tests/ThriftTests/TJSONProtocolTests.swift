@@ -318,6 +318,23 @@ class TJSONProtocolTests: XCTestCase {
         XCTAssertNil(weakTransport)
     }
 
+    func testBase64IsReadInLinearTime() throws {
+        // Decoding must not copy the whole text for every four characters.
+        let bytes = Data((0..<2_000_000).map { UInt8(truncatingIfNeeded: $0 &* 7) })
+        try proto.write(bytes)
+        try transport.flush()
+        let start = Date()
+        XCTAssertEqual(try proto.read() as Data, bytes)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 30)
+    }
+
+    func testBase64WithAndWithoutPadding() throws {
+        for (text, bytes) in [("", ""), ("YQ", "a"), ("YQ==", "a"), ("YWI", "ab"), ("YWI=", "ab"),
+                              ("YWJj", "abc"), ("YWJjZA==", "abcd"), ("YWJjZGVm", "abcdef")] {
+            XCTAssertEqual(try makeProto("\"\(text)\"").read() as Data, Data(bytes.utf8), text)
+        }
+    }
+
     func testBase64WriteRead() {
         let writeText = "!testing base64 read and write ..."
         let writeData = writeText.data(using: .utf8)!
