@@ -184,3 +184,17 @@ const DefaultValues SOME_DEFAULTS = {"number": 1, "optionalNoDefault": 2}
 service DefaultArgumentService {
   i32 echo(1: i32 number = 7)
 }
+
+enum NoValues {
+}
+
+/** Its value 0 is not the first one. */
+enum ZeroLast {
+  ONE = 1,
+  ZERO = 0
+}
+
+struct EnumFields {
+  1: NoValues noValue,
+  2: ZeroLast zeroLast
+}

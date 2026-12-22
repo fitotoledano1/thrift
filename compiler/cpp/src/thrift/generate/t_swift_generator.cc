@@ -556,13 +556,15 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
 
   vector<t_enum_value*> constants = tenum->get_constants();
   vector<t_enum_value*>::iterator c_iter;
+  // An enum without values has it too: no code could use a Swift enum without cases.
+  bool has_unknown_case = safe_enums_ || constants.empty();
 
   for (c_iter = constants.begin(); c_iter != constants.end(); ++c_iter) {
     f_decl_ << indent() << "case " << enum_case_name((*c_iter), true) << '\n';
   }
 
   // unknown associated value case for safety and similar behavior to other languages
-  if (safe_enums_) {
+  if (has_unknown_case) {
     f_decl_ << indent() << "case unknown(Int32)" << '\n';
   }
   f_decl_ << '\n';
@@ -592,7 +594,8 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   f_decl_ << indent() << "public init()";
   block_open(f_decl_);
 
-  f_decl_ << indent() << "self = ." << enum_case_name(constants.front(), false) << '\n';
+  f_decl_ << indent() << "self = ."
+          << (constants.empty() ? "unknown(0)" : enum_case_name(constants.front(), false)) << '\n';
   block_close(f_decl_);
   f_decl_ << '\n';
 
@@ -604,7 +607,7 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
     f_decl_ << indent() << "case ." << enum_case_name((*c_iter), true)
             << ": return " << (*c_iter)->get_value() << '\n';
   }
-  if (safe_enums_) {
+  if (has_unknown_case) {
     f_decl_ << indent() << "case .unknown(let value): return value" << '\n';
   }
   f_decl_ << indent() << "}" << '\n';
@@ -619,7 +622,7 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
     f_decl_ << indent() << "case " << (*c_iter)->get_value()
             << ": self = ." << enum_case_name((*c_iter), true) << '\n';
   }
-  if (!safe_enums_) {
+  if (!has_unknown_case) {
     f_decl_ << indent() << "default: return nil" << '\n';
   } else {
     f_decl_ << indent() << "default: self = .unknown(rawValue)" << '\n';
@@ -3189,7 +3192,14 @@ void t_swift_generator::render_default_value(ostream& out,
       throw "compiler error: no default value for base type " + t_base_type::t_base_name(tbase);
     }
   } else if (type->is_enum()) {
-    out << ".init()";
+    // Zero, as in C++ and Go, or the first value if there is none for zero
+    t_enum* tenum = (t_enum*)type;
+    t_enum_value* zero = tenum->get_constant_by_value(0);
+    if (zero != nullptr) {
+      out << "." << enum_case_name(zero, false);
+    } else {
+      out << ".init()";
+    }
   } else if (type->is_map()) {
     out << "[:]";
   } else if (type->is_list() || type->is_set()) {
