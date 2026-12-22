@@ -42,6 +42,18 @@ extension TSerializable {
   public var thriftType: TType { return Self.thriftType }
 }
 
+extension Hashable {
+  /// Tells apart the values that hold a NaN, and is nil for all others. Such a value does not
+  /// equal even itself, so a Set or a Dictionary would keep every one that is read, and compare
+  /// each with all before it. TSet and TMap keep one of those that have the same key here.
+  var nanKey: Int? {
+    if self == self {
+      return nil
+    }
+    return self is Double ? 0 : hashValue
+  }
+}
+
 /// Default read/write for primitive Thrift types:
 /// Bool, Int8 (byte), Int16, Int32, Int64, Double, String
 
