@@ -361,8 +361,9 @@ class ThriftTestImpl : ThriftTest {
   ///   - secondsToSleep: 
   /// - Throws: 
   func testOneway(secondsToSleep: Int32) throws {
-    print("testOneway(\(secondsToSleep): Sleeping...")
+    print("testOneway(\(secondsToSleep)): Sleeping...")
     Thread.sleep(forTimeInterval: TimeInterval(secondsToSleep))
+    print("testOneway(\(secondsToSleep)): done sleeping!")
   }
   
   func testUuid(thing: UUID) throws -> UUID {

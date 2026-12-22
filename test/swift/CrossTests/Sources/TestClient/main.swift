@@ -90,9 +90,8 @@ class TestClient {
       try testMulti()
       try testException()
       try testMultiException()
-      // Swift generator doesn't yet support one way functions (THRIFT-5468)
-      /*try testOneway()
-       try testOnewayThenNormal()*/
+      try testOneway()
+      try testOnewayThenNormal()
       try testUuid()
       
     } catch let error {
@@ -357,31 +356,28 @@ Bân-lâm-gú, 粵語
     }
   }
   
-  // Swift generator doesn't yet support one way functions (THRIFT-5468)
-  /*func testOneway() throws {
-   print("testOneway")
-   let start = CACurrentMediaTime()
-   try client.testOneway(secondsToSleep: 1)
-   let end = CACurrentMediaTime()
-   let duration = end - start
-   let delta = abs(1 - duration)
-   print("oneway sleep took \(end - start) sec")
-   
-   guard delta < 0.5 else {
-   print("oneway sleep took \(end - start) sec")
-   resultCode |= Error.unknown.rawValue
-   return
-   }
-   }
-   
-   func testOnewayThenNormal() throws {
-   print("testOnewayThenNormal")
-   try client.testOneway(secondsToSleep: 1)
-   if try client.testString(thing: "Swift") != "Swift" {
-   resultCode |= Error.baseTypes.rawValue
-   }
-   }*/
-  
+  func testOneway() throws {
+    print("testOneway")
+    let start = Date()
+    try client.testOneway(secondsToSleep: 1)
+    let duration = Date().timeIntervalSince(start)
+
+    // The server sleeps for a second, and the client does not wait for it.
+    guard duration < 1 else {
+      print("testOneway took \(duration) sec")
+      resultCode |= Error.unknown.rawValue
+      return
+    }
+  }
+
+  func testOnewayThenNormal() throws {
+    print("testOnewayThenNormal")
+    try client.testOneway(secondsToSleep: 1)
+    if try client.testString(thing: "Swift") != "Swift" {
+      resultCode |= Error.baseTypes.rawValue
+    }
+  }
+
   func testUuid() throws {
     let uuid = UUID()
     guard try client.testUuid(thing: uuid) == uuid else {
