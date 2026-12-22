@@ -72,6 +72,12 @@ final class NameClashTests: XCTestCase {
     XCTAssertEqual("\(union)", "MemberUnion.description(val: x)")
   }
 
+  func testMembersNamedLikeTheirTypes() throws {
+    for value in [content.content(val: .text(val: "x")), .MemberUnion(val: .ret(val: 1))] {
+      XCTAssertEqual(try roundTrip(value), value)
+    }
+  }
+
   func testNamesThatDifferInCase() {
     XCTAssertEqual(FOO_IN_CAPITALS, Case.FOO)
     XCTAssertEqual(FOO_IN_SMALL_LETTERS, Case.foo)

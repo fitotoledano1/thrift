@@ -446,6 +446,18 @@ private:
     return name == "Type" || name == "Protocol" || name == "init";
   }
 
+  /** Whether a member of a union is a union whose type name the member itself hides. */
+  bool hides_union_type(t_field* member, t_struct* tunion) {
+    t_type* type = get_true_type(member->get_type());
+    return type->is_struct() && ((t_struct*)type)->is_union()
+           && type_shadowed_by_member(type_name(member->get_type()), tunion);
+  }
+
+  /** Another name for the type of a member, for use inside of the union's extension. */
+  string hidden_type_alias(t_field* member, t_struct* tunion) {
+    return tunion->get_name() + "_" + member->get_name() + "_type";
+  }
+
   string constants_declarations_;
 
   /** The names of the types in this program and the ones it includes. */
@@ -1105,7 +1117,8 @@ void t_swift_generator::generate_swift_struct_hashable_extension(ostream& out,
       for (m_iter = members.begin(); m_iter != members.end(); m_iter++) {
         t_field *tfield = *m_iter;
         indent(out) << "case ." << maybe_escape_identifier(tfield->get_name())
-                    << "(let val): hasher.combine(val)" << '\n';
+                    << "(let val): hasher.combine(" << tfield->get_key() << "); hasher.combine(val)"
+                    << '\n';
       }
       indent(out) << "}" << '\n' << '\n';
     }
@@ -1216,6 +1229,15 @@ void t_swift_generator::generate_swift_struct_thrift_extension(ostream& out,
                                                                bool is_result,
                                                                bool is_private) {
 
+  if (tstruct->is_union() && !gen_cocoa_) {
+    for (t_field* member : tstruct->get_members()) {
+      if (hides_union_type(member, tstruct)) {
+        indent(out) << "fileprivate typealias " << hidden_type_alias(member, tstruct) << " = "
+                    << type_name(member->get_type()) << '\n' << '\n';
+      }
+    }
+  }
+
   indent(out) << "extension " << type_name(tstruct) << " : TStruct";
 
   block_open(out);
@@ -1271,6 +1293,20 @@ void t_swift_generator::generate_swift_struct_thrift_extension(ostream& out,
 
 void t_swift_generator::generate_swift_union_reader(ostream& out, t_struct* tstruct) {
   indent(out) << "public static func read(from proto: TProtocol) throws -> " << type_name(tstruct);
+  block_open(out);
+  indent(out) << "if let ret = try readKnownMember(from: proto)";
+  block_open(out);
+  indent(out) << "return ret" << '\n';
+  block_close(out);
+  indent(out) << "throw TProtocolError(error: .invalidData, message: \"Missing required value for "
+              << "type: " << tstruct->get_name() << "\")" << '\n';
+  block_close(out);
+  out << '\n';
+
+  indent(out) << "/// nil if the data has none of the members that this version of the IDL knows"
+              << '\n';
+  indent(out) << "public static func readKnownMember(from proto: TProtocol) throws -> "
+              << type_name(tstruct) << "?";
   block_open(out);
   indent(out) << "try proto.incrementRecursionDepth()" << '\n';
   indent(out) << "defer { proto.decrementRecursionDepth() }" << '\n';
@@ -1328,6 +1364,15 @@ void t_swift_generator::generate_swift_union_reader(ostream& out, t_struct* tstr
     string member = (*f_iter)->get_name();
     bool implicit = type_shadowed_by_member(tstruct->get_name(), tstruct)
                     || needs_implicit_type(*f_iter);
+    bool is_union = type->is_struct() && ((t_struct*)type)->is_union();
+    if (is_union) {
+      out << padding << "if let val = try "
+          << (hides_union_type(*f_iter, tstruct) ? hidden_type_alias(*f_iter, tstruct)
+                                                 : payload_type)
+          << ".readKnownMember(from: proto) { ret = " << (implicit ? "" : type_name(tstruct)) << "."
+          << maybe_escape_identifier(member) << "(val: val) }" << '\n';
+      continue;
+    }
     indent(out) << padding << "ret = " << (implicit ? "" : type_name(tstruct)) << "."
                 << maybe_escape_identifier(member) << "(val: try "
                 << (type_shadowed_by_member(payload_type, tstruct) ? "" : payload_type)
@@ -1344,16 +1389,9 @@ void t_swift_generator::generate_swift_union_reader(ostream& out, t_struct* tstr
 
   indent(out) << "try proto.readStructEnd()" << '\n';
 
-  indent(out) << "if let ret = ret";
-  block_open(out);
   indent(out) << "return ret" << '\n';
   block_close(out);
   out << '\n';
-  indent(out) << "throw TProtocolError(error: .unknown, message: \"Missing required value for type: "
-              << tstruct->get_name() << "\")";
-  block_close(out);
-  out << '\n';
-
 }
 
 /**
@@ -1386,7 +1424,14 @@ void t_swift_generator::generate_swift_struct_reader(ostream& out,
     for (f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
       bool optional = field_is_optional(*f_iter) || !reader_default_value(*f_iter, tstruct).empty();
       indent(out) << "var " << reader_local_name(*f_iter) << ": "
-                  << type_name((*f_iter)->get_type(), optional, !optional) << '\n';
+                  << type_name((*f_iter)->get_type(), optional, !optional);
+      t_type* type = get_true_type((*f_iter)->get_type());
+      if (field_is_optional(*f_iter) && type->is_struct() && ((t_struct*)type)->is_union()
+          && !idl_default_value(*f_iter, tstruct).empty()) {
+        // A union with an unknown member is .some(nil), and does not take the default value
+        out << "?";
+      }
+      out << '\n';
     }
 
     out << '\n';
@@ -1441,7 +1486,10 @@ void t_swift_generator::generate_swift_struct_reader(ostream& out,
       string field_type = type_name((*f_iter)->get_type(), false, false);
       out << padding << reader_local_name(*f_iter) << " = try "
           << (type_shadowed_by_member(field_type, tstruct) ? "" : field_type)
-          << ".read(from: proto)" << '\n';
+          << (field_is_optional(*f_iter) && type->is_struct() && ((t_struct*)type)->is_union()
+                  ? ".readKnownMember"
+                  : ".read")
+          << "(from: proto)" << '\n';
     }
 
     indent(out) << "case let (_, unknownType):  try proto.skip(type: unknownType)" << '\n';

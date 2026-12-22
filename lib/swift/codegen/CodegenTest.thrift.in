@@ -277,3 +277,18 @@ service DocumentedService {
      */
     2: i32 second)
 }
+
+union Shape {
+  1: i32 side,
+  2: i32 radius,
+  3: Shape nested
+}
+
+struct Drawing {
+  1: optional Shape Shape,
+  2: i32 number
+}
+
+struct Frame {
+  1: required Shape shape
+}

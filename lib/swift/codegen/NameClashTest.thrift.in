@@ -90,6 +90,13 @@ union MemberUnion {
   6: i32 String
 }
 
+/** Unions with members that have the names of their types. */
+union content {
+  1: string text,
+  2: content content,
+  3: MemberUnion MemberUnion
+}
+
 // Names that differ in the case of letters only
 
 enum Case {
