@@ -186,6 +186,19 @@ class TSocketServerTests: XCTestCase {
     wait(for: [finished], timeout: limit)
   }
 
+  func testThrowsForAPortThatItCannotUse() throws {
+    let (_, used) = try startServer()
+    let before = openDescriptors()
+    for port in [used, used + 65536, used - 65536, 65536, -1, Int.max] {
+      for _ in 0..<10 {
+        XCTAssertThrowsError(try startServer(port: port), "\(port)") {
+          assertCode(of: $0, is: .notOpen)
+        }
+      }
+    }
+    XCTAssertLessThan(openDescriptors(), before + 10)
+  }
+
   func testStopEndsConnectionsAndFreesThePort() throws {
     let (server, port) = try startServer()
     run {

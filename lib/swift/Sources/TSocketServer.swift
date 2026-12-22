@@ -81,9 +81,11 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
               outProtocol: OutProtocol.Type,
               processor: Processor) throws {
     self.processor = processor
+    guard let port = UInt16(exactly: port) else {
+      throw TTransportError(error: .notOpen, message: "Invalid port: \(port)")
+    }
 
     // create a socket
-    var fd: Int32 = -1
     #if os(Linux)
       let sock = CFSocketCreate(kCFAllocatorDefault, PF_INET, Int32(SOCK_STREAM.rawValue), Int32(IPPROTO_TCP), 0, nil, nil)
     #else
@@ -92,10 +94,13 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     if sock != nil {
       CFSocketSetSocketFlags(sock, CFSocketGetSocketFlags(sock) & ~CFOptionFlags(kCFSocketCloseOnInvalidate))
 
-      fd = CFSocketGetNative(sock)
+      let fd = CFSocketGetNative(sock)
+      // wrap it in a file handle, which closes it if this throws
+      socketFileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+
       var yes = 1
       setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, UInt32(MemoryLayout<Int>.size))
-      let networkPort = in_port_t(UInt16(truncatingIfNeeded: port).bigEndian)
+      let networkPort = in_port_t(port.bigEndian)
       #if os(Linux)
         var addr = sockaddr_in(sin_family: sa_family_t(AF_INET),
                                sin_port: networkPort,
@@ -128,9 +133,6 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       print("TSocketServer: No server socket")
       throw TTransportError(error: .notOpen, message: "Could not create socket")
     }
-
-    // wrap it in a file handle so we can get messages from it
-    socketFileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 
     // throw away our socket
     CFSocketInvalidate(sock)
