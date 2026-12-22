@@ -477,6 +477,7 @@ public class TJSONProtocol: TProtocol {
         guard let name = String(utf8: buf) else {
             throw TProtocolError(error: .invalidData, message: "Invalid message name")
         }
+        try name.checkCombiningMarks()
         guard let type = TMessageType(rawValue: try readJsonInteger(as: Int32.self)) else {
             throw TProtocolError(error: .invalidData, message: "Invalid message type")
         }

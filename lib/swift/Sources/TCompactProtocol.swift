@@ -287,6 +287,7 @@ public class TCompactProtocol: TProtocol {
     // The sequence id is a plain varint, not zigzag encoded.
     let sequenceId = Int32(bitPattern: try readVarint32())
     let name: String = try read()
+    try name.checkCombiningMarks()
     
     return (name, mtype, sequenceId)
   }

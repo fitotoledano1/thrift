@@ -128,6 +128,8 @@ public class TBinaryProtocol: TProtocol {
       throw TProtocolError(error: .invalidData, message: "Unknown message type: \(rawType)")
     }
     
+    try messageName.checkCombiningMarks()
+    
     let seqID: Int32 = try read()
     return (messageName, type, seqID)
   }

@@ -54,6 +54,24 @@ extension Hashable {
   }
 }
 
+extension String {
+  /// Throws if this string has a long run of combining marks. The standard library sorts each run
+  /// when it hashes a string. Text has a few marks in a row at most.
+  func checkCombiningMarks() throws {
+    guard utf8.count > 4096 else { return }
+    var run = 0
+    for scalar in unicodeScalars {
+      let isMark = scalar.value >= 0x300
+        && scalar.properties.canonicalCombiningClass != .notReordered
+      run = isMark ? run + 1 : 0
+      if run > 1024 {
+        throw TProtocolError(error: .invalidData,
+                             message: "Too many combining marks in a key, an element or a name")
+      }
+    }
+  }
+}
+
 /// Default read/write for primitive Thrift types:
 /// Bool, Int8 (byte), Int16, Int32, Int64, Double, String
 

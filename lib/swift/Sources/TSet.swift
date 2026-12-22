@@ -156,6 +156,9 @@ public struct TSet<Element : TSerializable & Hashable> : SetAlgebra, Hashable, C
     var elementsWithNaN = [Int: Element]()
     for _ in 0..<size {
       let element = try Element.read(from: proto)
+      if Element.self == String.self {
+        try (element as? String)?.checkCombiningMarks()
+      }
       if let key = element.nanKey {
         elementsWithNaN[key] = element
       } else {

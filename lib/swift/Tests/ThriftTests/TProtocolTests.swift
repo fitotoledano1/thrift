@@ -99,6 +99,45 @@ class TProtocolTests: XCTestCase {
     }
   }
 
+  func testLongRunsOfCombiningMarksAreNotHashed() throws {
+    // Swift sorts all of these marks when it hashes the string.
+    let text = "a" + String(repeating: "\u{301}\u{323}", count: 250_000)
+    for proto in protocols {
+      // As a value it is fine, and so are a thousand marks in a key.
+      let values: TList<String> = [text]
+      try values.write(to: proto)
+      turnAround()
+      XCTAssertEqual(try TList<String>.read(from: proto), values, "\(proto)")
+      let keys: TSet<String> = [String(text.unicodeScalars.prefix(1000)),
+                                String(repeating: "\u{E9}", count: 9000)]
+      try keys.write(to: proto)
+      turnAround()
+      XCTAssertEqual(try TSet<String>.read(from: proto), keys, "\(proto)")
+    }
+    for type in protocols.map({ Swift.type(of: $0) }) {
+      let writes: [(TProtocol) throws -> Void] = [
+        { try $0.writeSetBegin(elementType: .string, size: 1) },
+        { try $0.writeMapBegin(keyType: .string, valueType: .i32, size: 1) }
+      ]
+      let reads: [(TProtocol) throws -> Void] = [{ _ = try TSet<String>.read(from: $0) },
+                                                 { _ = try TMap<String, Int32>.read(from: $0) }]
+      for (write, read) in zip(writes, reads) {
+        let proto = type.init(on: transport)
+        try write(proto)
+        try proto.write(text)
+        turnAround()
+        XCTAssertThrowsError(try read(type.init(on: transport)), "\(type)") { error in
+          XCTAssertTrue("\(error)".contains("combining marks"), "\(type) \(error)")
+        }
+      }
+      try type.init(on: transport).writeMessageBegin(name: text, type: .call, sequenceID: 1)
+      turnAround()
+      XCTAssertThrowsError(try type.init(on: transport).readMessageBegin(), "\(type)") { error in
+        XCTAssertTrue("\(error)".contains("combining marks"), "\(type) \(error)")
+      }
+    }
+  }
+
   /// Passes a value through all protocols, one after the other, and checks that none of them
   /// reads a value from input that ends too early.
   private func assertRoundTrip<T: TSerializable & Equatable>(_ value: T,
