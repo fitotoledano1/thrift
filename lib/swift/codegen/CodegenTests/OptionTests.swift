@@ -18,7 +18,7 @@
  */
 
 import CodegenTest
-import CodegenTestBase
+import Codegen_Base
 import Foundation
 import Thrift
 import XCTest
@@ -125,6 +125,14 @@ final class OptionTests: XCTestCase {
 
       XCTAssertEqual(results, ["error", "error"], "\(step)")
     }
+  }
+
+  func testDefaultValuesOfTypesThatTheModuleDoesNotImport() {
+    let defaults = SharedDefaults()
+    XCTAssertEqual(defaults.tone.rawValue, 2)
+    XCTAssertEqual(defaults.settings.origin.x, 1)
+    XCTAssertEqual(defaults.settings.tone.rawValue, 1)
+    XCTAssertEqual(defaults.settings.others.map { $0.x }, [2])
   }
 
   func testDebugDescriptions() {

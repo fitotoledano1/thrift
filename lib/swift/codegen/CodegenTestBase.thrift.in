@@ -19,6 +19,11 @@
 
 /** Included by CodegenTest.thrift. */
 
+/** With the option namespaced: the module Codegen_Base, in the directory Codegen.Base. */
+namespace swift Codegen.Base
+
+include "CodegenTestShared.thrift"
+
 enum BaseColor {
   RED = 1,
   DARK_GREEN = 2
@@ -27,6 +32,14 @@ enum BaseColor {
 struct BasePoint {
   1: i32 x,
   2: BaseColor color
+}
+
+typedef CodegenTestShared.Tone Tone
+
+struct Settings {
+  1: CodegenTestShared.Origin origin,
+  2: Tone tone,
+  3: list<CodegenTestShared.Origin> others
 }
 
 exception BaseError {

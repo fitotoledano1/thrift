@@ -116,9 +116,15 @@ func write(_ val: String) throws
 | ------------- |:-------------:|
 | async_clients | Generate clients which invoke asynchronously via block syntax. The clients are called `<Service>AsyncClient` |
 | no_strict*    | Generates non-strict structs      |
+| namespaced     | Generate a directory for every IDL file, to be compiled as a module of its own that imports the ones of the included files. It has the name of the `namespace swift`, or of the file if there is none; the module is called the same, with `_` for characters that Swift does not allow in an identifier. Needed when two files declare the same name. |
 | debug_descriptions | Allow use of debugDescription so the app can add description via a cateogory/extension      |
 | log_unexpected | Log every time an unexpected field ID or type is encountered. |
 | safe_enums     | Generate enum types with an `unknown` case (`unknownValue` if the IDL has a value of that name) to handle unspecified values rather than throw a serialization error  |
+
+Without `namespaced`, the code for an IDL file and for the files it includes belongs in one Swift
+module, where a name stands for one type. So the files must not define the same name twice, and a
+type called like one of Swift's, such as `Data`, also replaces that one in the code for the included
+files. With `namespaced`, every file has its own names.
 
 
 

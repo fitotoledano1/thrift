@@ -170,6 +170,12 @@ struct ShadowingDefaults {
   3: CodegenTestBase.BaseColor BaseColor = CodegenTestBase.BaseColor.DARK_GREEN
 }
 
+/** Values of types from a file that CodegenTestBase.thrift includes, but not this one. */
+struct SharedDefaults {
+  1: CodegenTestBase.Tone tone = 2,
+  2: CodegenTestBase.Settings settings = {"origin": {"x": 1}, "tone": 1, "others": [{"x": 2}]}
+}
+
 /** Numbers that do not fit keep their lowest bits, as in C++. */
 struct NumbersOutOfRange {
   1: i32 color = 0xFF00FF00,

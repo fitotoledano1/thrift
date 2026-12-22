@@ -22,6 +22,7 @@
 #include <iostream>
 #include <vector>
 #include <set>
+#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <iomanip>
@@ -245,6 +246,24 @@ public:
     }
     return real_module;
   }
+
+  /**
+   * The name of the Swift module for a program. Swift Package Manager puts '_' for
+   * the characters in the name of a target that an identifier cannot have.
+   */
+  string module_name(const t_program* program) {
+    string name = get_real_swift_module(program);
+    for (char& c : name) {
+      if (!isalnum(static_cast<unsigned char>(c))) {
+        c = '_';
+      }
+    }
+    if (isdigit(static_cast<unsigned char>(name[0]))) {
+      name[0] = '_';
+    }
+    return maybe_escape_identifier(name);
+  }
+
 private:
 
   void block_open(ostream& out) {
@@ -403,12 +422,22 @@ private:
   void render_default_value(ostream& out, t_type* type, std::set<t_struct*>& in_progress);
 
   /**
-   * The name of a type for a value of it, or "" if a member of the struct around
-   * the value has that name: Swift then finds the type from the context.
+   * The name of a type for a value of it, or "" if Swift has to find the type from
+   * the context: because a member of the struct around the value has that name, or
+   * because the type is from a module that only an included file imports.
    */
   string value_type_name(t_type* type, t_struct* scope) {
     string name = type_name(type);
-    return scope != nullptr && type_shadowed_by_member(name, scope) ? "" : name;
+    if (scope != nullptr && type_shadowed_by_member(name, scope)) {
+      return "";
+    }
+    const t_program* program = type->get_program();
+    const vector<t_program*>& imported = program_->get_includes();
+    if (namespaced_ && program != nullptr && program != program_
+        && std::find(imported.begin(), imported.end(), program) == imported.end()) {
+      return "";
+    }
+    return name;
   }
 
   /** Whether Swift finds a member of a union only without the name of the union in front. */
@@ -517,7 +546,7 @@ string t_swift_generator::swift_imports() {
   if (namespaced_) {
     const vector<t_program*>& program_includes = program_->get_includes();
     for (auto program_include : program_includes) {
-      includes << ("import " + get_real_swift_module(program_include)) << '\n';
+      includes << "import " << module_name(program_include) << '\n';
     }
   }
   includes << '\n';
@@ -2817,7 +2846,7 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
 string t_swift_generator::qualified_name(const t_type* ttype, const string& name) {
   const t_program* program = ttype->get_program();
   if (namespaced_ && program != program_) {
-    return get_real_swift_module(program) + "." + name;
+    return module_name(program) + "." + name;
   }
   return name;
 }
