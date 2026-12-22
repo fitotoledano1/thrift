@@ -154,13 +154,55 @@ private func eventually(_ condition: () -> Bool) -> Bool {
   return false
 }
 
-/// Tells when it serves a client.
-private class ObservedServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, EchoProcessor> {
-  var willServe: ((FileHandle) -> Void)?
+/// Closes the descriptor itself, unlike a TFileHandleTransport. Something else has its number at
+/// once.
+private class OwningTransport: TSocketTransport {
+  private static let lock = NSLock()
+  private static var number: Int32 = -1
+
+  static var reusedNumber: Int32 {
+    get { return lock.withLock { number } }
+    set { lock.withLock { number = newValue } }
+  }
+
+  override func close() {
+    let number = socketDescriptor
+    super.close()
+    if number >= 0 {
+      Self.reusedNumber = dup2(0, number)
+    }
+  }
+}
+
+private class OwningServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, EchoProcessor> {
+  override func createTransport(fileHandle: FileHandle) -> TTransport {
+    return TFramedTransport(transport: OwningTransport(socketDescriptor: fileHandle.fileDescriptor))
+  }
+}
+
+/// Passes an error on after 0.5 seconds, like a processor that writes a log first.
+private class SlowToFailProcessor: TProcessor {
+  func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
+    do {
+      try EchoProcessor().process(on: inProtocol, outProtocol: outProtocol)
+    } catch {
+      usleep(500_000)
+      throw error
+    }
+  }
+}
+
+private class SocketServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, SlowToFailProcessor> {
+  private let lock = NSLock()
+  private var accepted = [Int32]()
+
+  var descriptors: [Int32] {
+    return lock.withLock { accepted }
+  }
 
   override func createTransport(fileHandle: FileHandle) -> TTransport {
-    willServe?(fileHandle)
-    return super.createTransport(fileHandle: fileHandle)
+    lock.withLock { accepted.append(fileHandle.fileDescriptor) }
+    return TSocketTransport(socketDescriptor: fileHandle.fileDescriptor)
   }
 }
 
@@ -232,6 +274,20 @@ class TSocketServerTests: XCTestCase {
     }
   }
 
+  func testLeavesADescriptorAloneThatTheTransportHasClosed() throws {
+    let server = try OwningServer(port: 0, inProtocol: TBinaryProtocol.self,
+                                  outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
+    defer { server.stop() }
+    let port = localPort(of: server.socketFileHandle.fileDescriptor)
+    run {
+      close(connectToLoopback(port: port))
+      XCTAssertTrue(eventually { OwningTransport.reusedNumber >= 0 })
+      usleep(200_000)
+      XCTAssertNotEqual(fcntl(OwningTransport.reusedNumber, F_GETFD), -1, "closed by the server")
+      close(OwningTransport.reusedNumber)
+    }
+  }
+
   func testStopLetsACallFinish() throws {
     let (server, port) = try startServer()
     run {
@@ -241,6 +297,52 @@ class TSocketServerTests: XCTestCase {
       server.stop()
       XCTAssertEqual(try client.receive("slow"), "a")
       XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
+    }
+  }
+
+  func testStopEndsAConnectionWithTheDescriptorOfAFailedOne() throws {
+    let server = try SocketServer(port: 0, inProtocol: TBinaryProtocol.self,
+                                  outProtocol: TBinaryProtocol.self,
+                                  processor: SlowToFailProcessor())
+    defer { server.stop() }
+    let port = localPort(of: server.socketFileHandle.fileDescriptor)
+    run {
+      let failed = connectToLoopback(port: port)
+      XCTAssertEqual(write(failed, [0x80, 0x01] as [UInt8], 2), 2)
+      XCTAssertTrue(eventually { !server.descriptors.isEmpty })
+      usleep(100_000)
+      resetConnection(failed)
+      usleep(100_000)
+
+      // The server's transport has closed its descriptor. Take the free numbers below that one, and
+      // one for the next client, whose connection then gets the same number in the server.
+      let next = dup(0)
+      var files = [next]
+      while files.last! < server.descriptors[0] {
+        files.append(dup(0))
+      }
+      close(files.removeLast())
+      defer { files.dropFirst().forEach { close($0) } }
+      close(next)
+      let client = try Client(port: port)
+      XCTAssertEqual(try client.echo("a"), "a")
+      try XCTSkipUnless(server.descriptors[1] == server.descriptors[0])
+      usleep(600_000)
+      server.stop()
+      XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
+    }
+  }
+
+  func testAnswersAreSentWithoutDelay() throws {
+    let server = try SocketServer(port: 0, inProtocol: TBinaryProtocol.self,
+                                  outProtocol: TBinaryProtocol.self,
+                                  processor: SlowToFailProcessor())
+    defer { server.stop() }
+    let port = localPort(of: server.socketFileHandle.fileDescriptor)
+    run {
+      let client = try Client(port: port)
+      XCTAssertEqual(try client.echo("a"), "a")
+      XCTAssertTrue(sendsWithoutDelay(server.descriptors[0]))
     }
   }
 
@@ -428,17 +530,6 @@ class TSocketServerTests: XCTestCase {
         }
         client.transport.close()
       }
-      XCTAssertEqual(try Client(port: port).echo("a"), "a")
-    }
-  }
-
-  func testAnswersAreSentWithoutDelay() throws {
-    let server = try ObservedServer(port: 0, inProtocol: TBinaryProtocol.self,
-                                    outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
-    defer { server.stop() }
-    server.willServe = { XCTAssertTrue(sendsWithoutDelay($0.fileDescriptor)) }
-    let port = localPort(of: server.socketFileHandle.fileDescriptor)
-    run {
       XCTAssertEqual(try Client(port: port).echo("a"), "a")
     }
   }

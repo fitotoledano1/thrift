@@ -223,7 +223,7 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
     TSocketTransport.sendWithoutDelay(on: client)
     TSocketTransport.setTimeout(clientTimeout, on: client)
-    connectionAccepted(FileHandle(fileDescriptor: client, closeOnDealloc: true))
+    connectionAccepted(FileHandle(fileDescriptor: client, closeOnDealloc: false))
   }
 
   private func acceptFailed(_ code: Int32) {
@@ -254,14 +254,34 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     }
   }
 
+  /// The transport for a client. The server closes `fileHandle` once it is done with the client,
+  /// unless this returns a TSocketTransport with the descriptor of `fileHandle`, which closes that
+  /// itself, or a TFramedTransport around one. Any other transport that closes its descriptor needs
+  /// one of its own: `dup(fileHandle.fileDescriptor)`.
   open func createTransport(fileHandle: FileHandle) -> TTransport {
     let transport = TFileHandleTransport(fileHandle: fileHandle)
     transport.configuration = configuration
     return transport
   }
 
+  private func closes(_ transport: TTransport, _ descriptor: Int32) -> Bool {
+    if let framed = transport as? TFramedTransport {
+      return closes(framed.transport, descriptor)
+    }
+    return (transport as? TSocketTransport)?.socketDescriptor == descriptor
+  }
+
   private func handleClientConnection(_ clientSocket: FileHandle, _ descriptor: Int32) {
     let transport = createTransport(fileHandle: clientSocket)
+    // A transport that closes its descriptor does so as soon as it fails, and then the next client
+    // can get the number. For stop(), the server has a descriptor of its own in this case.
+    let ownSocket = closes(transport, descriptor)
+      ? FileHandle(fileDescriptor: dup(descriptor), closeOnDealloc: false) : clientSocket
+    let ownDescriptor = ownSocket.fileDescriptor
+    lock.withLock {
+      clients.remove(descriptor)
+      clients.insert(ownDescriptor)
+    }
     let inProtocol = InProtocol(on: transport)
     let outProtocol = OutProtocol(on: transport)
 
@@ -270,13 +290,13 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
         try processor.process(on: inProtocol, outProtocol: outProtocol)
       }
     } catch let error {
-      if !isEndOfConnection(error, descriptor) {
+      if !isEndOfConnection(error, ownDescriptor) {
         print("Error processing request: \(error)")
       }
     }
-    lock.withLock { _ = clients.remove(descriptor) }
+    lock.withLock { _ = clients.remove(ownDescriptor) }
     try? transport.close()
-    close(clientSocket)
+    close(ownSocket)
     DispatchQueue.main.async {
       NotificationCenter.default
         .post(name: Notification.Name(rawValue: TSocketServerClientConnectionFinished),
@@ -303,7 +323,7 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   /// Closes `socket` even if the program still has a reference to it.
   private func close(_ socket: FileHandle) {
     if #available(macOS 10.15.4, iOS 13.4, watchOS 6.2, tvOS 13.4, *) {
-      // closeFile() stops the process if this fails.
+      // closeFile() has no way to report an error.
       try? socket.close()
     } else {
       socket.closeFile()
