@@ -72,8 +72,9 @@ private struct Sys {
 
 extension in_addr {
   public init?(hostent: hostent?) {
-    guard let host = hostent, host.h_addr_list != nil, host.h_addr_list.pointee != nil else {
-      return nil
+    guard let host = hostent, host.h_addr_list != nil, host.h_addr_list.pointee != nil,
+      host.h_length == MemoryLayout<in_addr>.size else {
+        return nil
     }
     self.init()
     memcpy(&self, host.h_addr_list.pointee!, Int(host.h_length))

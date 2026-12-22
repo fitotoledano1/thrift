@@ -182,6 +182,23 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertThrowsError(try transport.write(data: Data([1]))) { assertCode(of: $0, is: .notOpen) }
   }
 
+  func testAddressOfAHostHasToBeIPv4() {
+    var bytes = [CChar](repeating: 1, count: 16)
+    bytes.withUnsafeMutableBufferPointer { bytes in
+      var addresses = [bytes.baseAddress, nil]
+      addresses.withUnsafeMutableBufferPointer { addresses in
+        var host = hostent()
+        host.h_addr_list = addresses.baseAddress
+        host.h_addrtype = AF_INET
+        host.h_length = 4
+        XCTAssertEqual(in_addr(hostent: host)?.s_addr, 0x01010101)
+        host.h_addrtype = AF_INET6
+        host.h_length = 16
+        XCTAssertNil(in_addr(hostent: host))
+      }
+    }
+  }
+
   func testConnectsOverIPv4() throws {
     let (listener, port) = try listenOnLoopback(AF_INET)
     defer { close(listener) }
@@ -207,6 +224,16 @@ class TSocketTransportTests: XCTestCase {
       XCTAssertTrue("\($0)".contains(String(cString: strerror(ETIMEDOUT))), "\($0)")
     }
     XCTAssertLessThan(Date().timeIntervalSince(start), 5)
+  }
+
+  func testConnectWithATimeoutThrowsWhenNothingListens() throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    close(listener)
+    XCTAssertThrowsError(try TSocketTransport(hostname: "127.0.0.1", port: port,
+                                              connectTimeout: 5)) {
+      assertCode(of: $0, is: .notOpen)
+      XCTAssertTrue("\($0)".contains(String(cString: strerror(ECONNREFUSED))), "\($0)")
+    }
   }
 
   func testConnectWithATimeoutGivesABlockingSocket() throws {
