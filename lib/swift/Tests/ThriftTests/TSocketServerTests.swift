@@ -175,11 +175,11 @@ class TSocketServerTests: XCTestCase {
     servers = []
   }
 
-  private func startServer(port: Int = 0, configuration: TConfiguration = TConfiguration())
-    throws -> (Server, port: Int) {
+  private func startServer(port: Int = 0, configuration: TConfiguration = TConfiguration(),
+                           clientTimeout: TimeInterval = 0) throws -> (Server, port: Int) {
     let server = try Server(port: port, inProtocol: TBinaryProtocol.self,
                             outProtocol: TBinaryProtocol.self, processor: EchoProcessor(),
-                            configuration: configuration)
+                            configuration: configuration, clientTimeout: clientTimeout)
     servers.append(server)
     return (server, localPort(of: server.socketFileHandle.fileDescriptor))
   }
@@ -386,6 +386,18 @@ class TSocketServerTests: XCTestCase {
       let start = Date()
       XCTAssertEqual(try Client(port: port).echo("a"), "a")
       XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+    }
+  }
+
+  func testEndsTheConnectionOfAClientThatSendsNothingForTooLong() throws {
+    let (_, port) = try startServer(clientTimeout: 0.3)
+    run {
+      let client = try Client(port: port)
+      for _ in 0..<3 {
+        usleep(100_000)
+        XCTAssertEqual(try client.echo("a"), "a")
+      }
+      XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
     }
   }
 

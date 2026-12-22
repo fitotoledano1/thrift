@@ -65,6 +65,9 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   let processor: Processor
   /// The limits for what the server reads from its clients.
   public let configuration: TConfiguration
+  /// The most seconds that the server waits for a client to send or to take data.
+  /// Then it ends the connection. 0, the default, sets no limit.
+  public let clientTimeout: TimeInterval
   private let acceptQueue = DispatchQueue(label: "TSocketServer.accept")
   private var acceptSource: DispatchSourceRead?
   /// How many milliseconds to wait after accept has failed. It starts at 5 and
@@ -82,9 +85,11 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
               inProtocol: InProtocol.Type,
               outProtocol: OutProtocol.Type,
               processor: Processor,
-              configuration: TConfiguration = TConfiguration()) throws {
+              configuration: TConfiguration = TConfiguration(),
+              clientTimeout: TimeInterval = 0) throws {
     self.processor = processor
     self.configuration = configuration
+    self.clientTimeout = clientTimeout
     guard let port = UInt16(exactly: port) else {
       throw TTransportError(error: .notOpen, message: "Invalid port: \(port)")
     }
@@ -144,9 +149,11 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
               inProtocol: InProtocol.Type,
               outProtocol: OutProtocol.Type,
               processor: Processor,
-              configuration: TConfiguration = TConfiguration()) throws {
+              configuration: TConfiguration = TConfiguration(),
+              clientTimeout: TimeInterval = 0) throws {
       self.processor = processor
       self.configuration = configuration
+      self.clientTimeout = clientTimeout
       // create a socket
       let socket = UnixSocket(path: path)
       let fd = socket.fd
@@ -215,6 +222,7 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     // On Apple platforms, the client's socket takes O_NONBLOCK from the listening one.
     _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
     TSocketTransport.sendWithoutDelay(on: client)
+    TSocketTransport.setTimeout(clientTimeout, on: client)
     connectionAccepted(FileHandle(fileDescriptor: client, closeOnDealloc: true))
   }
 
