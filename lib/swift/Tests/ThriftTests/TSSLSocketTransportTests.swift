@@ -48,6 +48,9 @@ class TSSLSocketTransportTests: XCTestCase {
     for transport in try transports(port: port) {
       XCTAssertThrowsError(try transport.write(data: Data("hello".utf8)))
     }
+    let transport: TTransport = try TSSLSocketTransport(hostname: "127.0.0.1", port: UInt16(port))
+    XCTAssertThrowsError(try transport.write(data: Data("hello".utf8)))
+    XCTAssertFalse(try transport.isOpen())
   }
 
   func testSendsNothingInPlainText() throws {

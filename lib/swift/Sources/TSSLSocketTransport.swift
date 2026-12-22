@@ -43,7 +43,7 @@ public class TSSLSocketTransport: TStreamTransport {
     self.output?.delegate = self
   }
 
-  public func isOpen() -> Bool {
+  public override func isOpen() -> Bool {
     switch output?.streamStatus {
     case .opening?, .open?, .writing?: return true
     default: return false
