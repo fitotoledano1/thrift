@@ -172,7 +172,8 @@ public extension TProtocol {
     case .i32:    _ = try read() as Int32
     case .i64:    _ = try read() as Int64
     case .double: _ = try read() as Double
-    case .string: _ = try read() as String
+    // Not as a String: a binary has the same type, and its bytes can be anything.
+    case .string: _ = try read() as Data
     case .uuid: _ = try read() as UUID
 
     case .struct:
