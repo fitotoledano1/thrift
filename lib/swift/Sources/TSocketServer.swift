@@ -150,15 +150,6 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       // wrap it in a file handle so we can get messages from it
       socketFileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 
-      // register for notifications of accepted incoming connections
-      _ = NotificationCenter.default.addObserver(forName: .NSFileHandleConnectionAccepted,
-                                                 object: nil, queue: nil) {
-          [weak self] notification in
-          guard let strongSelf = self else { return }
-          guard let clientSocket = notification.userInfo?[NSFileHandleNotificationFileHandleItem] as? FileHandle else { return }
-          strongSelf.connectionAccepted(clientSocket)
-      }
-
       let bindRes = socket.bind()
       guard bindRes == 0 else {
           print("TServerSocket: bind failed")

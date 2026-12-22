@@ -67,8 +67,12 @@ private class Client {
   let transport: TSocketTransport
   let proto: TBinaryProtocol
 
-  init(port: Int) throws {
-    transport = try TSocketTransport(hostname: "127.0.0.1", port: port, connectTimeout: 5)
+  convenience init(port: Int) throws {
+    try self.init(TSocketTransport(hostname: "127.0.0.1", port: port, connectTimeout: 5))
+  }
+
+  init(_ transport: TSocketTransport) {
+    self.transport = transport
     transport.timeout = 5
     proto = TBinaryProtocol(on: transport)
   }
@@ -141,8 +145,13 @@ class TSocketServerTests: XCTestCase {
     return (server, localPort(of: server.socketFileHandle.fileDescriptor))
   }
 
-  /// Runs `clients` on another thread, as the server needs the main thread, and
-  /// fails the test if they take more than `limit` seconds.
+  private func startServer(path: String) throws -> Server {
+    return try Server(path: path, inProtocol: TBinaryProtocol.self,
+                      outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
+  }
+
+  /// Runs `clients` on another thread and fails the test if they take more than
+  /// `limit` seconds.
   private func run(limit: TimeInterval = 20, clients: @escaping () throws -> Void) {
     let finished = expectation(description: "clients finished")
     Thread.detachNewThread {
@@ -158,6 +167,37 @@ class TSocketServerTests: XCTestCase {
 
   func testInit() throws {
     XCTAssertNoThrow(try startServer())
+  }
+
+  func testServesClientsOnAPath() throws {
+    let path = "/tmp/thrift-\(UUID().uuidString)"
+    defer { unlink(path) }
+    _ = try startServer(path: path)
+    run {
+      XCTAssertEqual(try Client(TSocketTransport(path: path)).echo("a"), "a")
+    }
+  }
+
+  func testLeavesConnectionsOfOtherFileHandlesAlone() throws {
+    let path = "/tmp/thrift-\(UUID().uuidString)"
+    defer { unlink(path) }
+    _ = try startServer(path: path)
+
+    // Another part of the program accepts a connection with a FileHandle of its own.
+    var ends: [Int32] = [-1, -1]
+    #if os(Linux)
+    XCTAssertEqual(socketpair(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0, &ends), 0)
+    #else
+    XCTAssertEqual(socketpair(AF_UNIX, SOCK_STREAM, 0, &ends), 0)
+    #endif
+    let accepted = FileHandle(fileDescriptor: ends[0], closeOnDealloc: true)
+    let client = Client(TSocketTransport(socketDescriptor: ends[1]))
+    client.transport.timeout = 0.3
+    NotificationCenter.default.post(name: .NSFileHandleConnectionAccepted, object: nil,
+                                    userInfo: [NSFileHandleNotificationFileHandleItem: accepted])
+    run {
+      XCTAssertThrowsError(try client.echo("a"), "the server took a connection that is not its own")
+    }
   }
 
   func testClosesTheConnectionOfAClientThatSendsNoMessage() throws {
