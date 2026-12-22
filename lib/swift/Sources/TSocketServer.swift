@@ -149,6 +149,7 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   private func acceptConnectionInBackgroundAndNotify(handle: FileHandle) {
     DispatchQueue(label: "TSocketServer.connectionAccept").async {
       let acceptedFD = accept(handle.fileDescriptor, nil, nil)
+      TSocketTransport.sendWithoutDelay(on: acceptedFD)
       DispatchQueue.main.async {
         self.connectionAccepted(FileHandle(fileDescriptor: acceptedFD))
       }

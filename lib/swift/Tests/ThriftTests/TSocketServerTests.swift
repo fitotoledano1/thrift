@@ -38,6 +38,23 @@ private class CalculatorProcessor: TProcessor {
   }
 }
 
+/// Waits for a message, until the client leaves.
+private class WaitingProcessor: TProcessor {
+  func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
+    _ = try inProtocol.readMessageBegin()
+  }
+}
+
+/// Tells when it serves a client.
+private class ObservedServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, WaitingProcessor> {
+  var willServe: ((FileHandle) -> Void)?
+
+  override func createTransport(fileHandle: FileHandle) -> TTransport {
+    willServe?(fileHandle)
+    return super.createTransport(fileHandle: fileHandle)
+  }
+}
+
 class TSocketServerTests: XCTestCase {
   func testInit() throws {
     let service: CalculatorService = Calculator()
@@ -46,5 +63,18 @@ class TSocketServerTests: XCTestCase {
       try TSocketServer(port: 9090, inProtocol: TBinaryProtocol.self, outProtocol: TBinaryProtocol.self, processor: processor)
   }
 
+  func testAnswersAreSentWithoutDelay() throws {
+    let server = try ObservedServer(port: 0, inProtocol: TBinaryProtocol.self,
+                                    outProtocol: TBinaryProtocol.self,
+                                    processor: WaitingProcessor())
+    let served = expectation(description: "served")
+    server.willServe = {
+      XCTAssertTrue(sendsWithoutDelay($0.fileDescriptor))
+      served.fulfill()
+    }
+    let port = localPort(of: server.socketFileHandle.fileDescriptor)
+    let client = try TSocketTransport(hostname: "127.0.0.1", port: port)
+    withExtendedLifetime(client) { wait(for: [served], timeout: 5) }
+  }
 
 }

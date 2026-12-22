@@ -163,6 +163,7 @@ public class TSocketTransport : TTransport {
     var next: UnsafeMutablePointer<addrinfo>? = first
     while let address = next?.pointee, sock < 0 {
       let candidate = socket(address.ai_family, address.ai_socktype, address.ai_protocol)
+      TSocketTransport.sendWithoutDelay(on: candidate)
       if candidate >= 0 && connect(candidate, address.ai_addr, address.ai_addrlen) == 0 {
         sock = candidate
       } else {
@@ -194,7 +195,16 @@ public class TSocketTransport : TTransport {
   deinit {
     close()
   }
-  
+
+  /// Has TCP send what is written to `descriptor` at once, as in the C++ and Java libraries. The
+  /// protocols write value by value. Without this, TCP holds the last ones back until the other
+  /// side confirms the first, which can take 40 ms.
+  static func sendWithoutDelay(on descriptor: Int32) {
+    var on: Int32 = 1
+    setsockopt(descriptor, Int32(IPPROTO_TCP), TCP_NODELAY, &on,
+               socklen_t(MemoryLayout<Int32>.size))
+  }
+
   public func readAll(size: Int) throws -> Data {
     var out = Data()
     while out.count < size {

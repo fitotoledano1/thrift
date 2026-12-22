@@ -97,6 +97,13 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertNoThrow(try TSocketTransport(hostname: "::1", port: port))
   }
 
+  func testCallsAreSentWithoutDelay() throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    defer { close(listener) }
+    let transport = try TSocketTransport(hostname: "127.0.0.1", port: port)
+    XCTAssertTrue(sendsWithoutDelay(transport.socketDescriptor))
+  }
+
   func testConnectThrowsWhenNothingListens() throws {
     let (listener, port) = try listenOnLoopback(AF_INET)
     close(listener)
@@ -106,6 +113,13 @@ class TSocketTransportTests: XCTestCase {
       }
     }
   }
+}
+
+/// Whether TCP sends what is written to `descriptor` at once.
+func sendsWithoutDelay(_ descriptor: Int32) -> Bool {
+  var on: Int32 = 0
+  var length = socklen_t(MemoryLayout<Int32>.size)
+  return getsockopt(descriptor, Int32(IPPROTO_TCP), TCP_NODELAY, &on, &length) == 0 && on != 0
 }
 
 /// Listens on the loopback address of `family` and returns the socket and
@@ -154,15 +168,20 @@ private func listenOnLoopback(_ family: Int32) throws -> (Int32, Int) {
     throw XCTSkip("No loopback address of address family \(family) here")
   }
 
+  return (fd, localPort(of: fd))
+}
+
+/// The port that the socket `fd` is bound to.
+func localPort(of fd: Int32) -> Int {
   var address = sockaddr_storage()
   var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
   _ = withUnsafeMutablePointer(to: &address) {
     $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) }
   }
   let port = withUnsafeBytes(of: &address) { bytes -> UInt16 in
-    family == AF_INET6
+    bytes.load(as: sockaddr.self).sa_family == sa_family_t(AF_INET6)
       ? bytes.load(as: sockaddr_in6.self).sin6_port
       : bytes.load(as: sockaddr_in.self).sin_port
   }
-  return (fd, Int(UInt16(bigEndian: port)))
+  return Int(UInt16(bigEndian: port))
 }
