@@ -122,8 +122,14 @@ func write(_ val: String) throws
 
 
 
-*Most thrift libraries allow empty initialization of Structs, initializing `required` fields with nil/null/None (Python and Node generators).  Swift on the other hand requires initializers to initialize all non-Optional fields, and thus the Swift 3 generator does not provide default values (unlike the Swift 2/Cocoa generator).  In other languages, this allows the sending of NULL values in fields that are marked `required`, and thus will throw an error in Swift clients attempting to validate fields.  The `no_strict` option here will ignore the validation check, as well as behave similar to the Swift2/Cocoa generator and initialize required fields with empty initializers (where possible).
+*Most thrift libraries allow empty initialization of Structs, initializing `required` fields with nil/null/None (Python and Node generators).  Swift on the other hand requires initializers to initialize all non-Optional fields, and thus an initializer needs a value for every field that is neither `optional` nor has a default value in the IDL (unlike in the Swift 2/Cocoa generator).  In other languages, this allows the sending of NULL values in fields that are marked `required`, and thus will throw an error in Swift clients attempting to validate fields.  The `no_strict` option here will ignore the validation check, as well as behave similar to the Swift2/Cocoa generator and initialize required fields with empty initializers (where possible).
 
+
+#### Default values
+A field that nobody sets has its default value from the IDL, as in the other
+languages. The initializer without the `optional` fields has the default values
+as default arguments, an `optional` field starts with its default value instead
+of `nil`, and so does a field that the data being read leaves out.
 
 #### Recursive types
 A struct can contain itself through an `optional` field, a container or a union.
@@ -152,7 +158,7 @@ that field is an Optional in Swift: otherwise nobody could construct a value.
 - [x] Code Complete Generator
 - [x] Async clients
 - [x] Documentation Generation - Generator will transplant IDL docs to Swift code for easy lookup in Xcode
-- [ ] Default Values - TODO
+- [x] Default Values
 - [ ] no_strict mode - TODO
 - [ ] Namespacing - Still haven't nailed down a good paradigm for namespacing.  It will likely involve creating subdirectories for different namespaces and expecting the developer to import each subdirectory as separate modules.  It could extend to creating SPM Package manifests with sub-modules within the generated module
 

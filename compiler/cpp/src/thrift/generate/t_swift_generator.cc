@@ -23,6 +23,7 @@
 #include <vector>
 #include <set>
 #include <cctype>
+#include <cstdint>
 #include <iomanip>
 #include <limits>
 
@@ -123,10 +124,10 @@ public:
   void generate_xception(t_struct* txception) override;
   void generate_service(t_service* tservice) override;
 
-
   void render_const_value(ostream& out,
                           t_type* type,
-                          t_const_value* value);
+                          t_const_value* value,
+                          t_struct* scope = nullptr);
 
   void generate_swift_struct(ostream& out,
                              t_struct* tstruct,
@@ -198,10 +199,11 @@ public:
   string type_name(t_type* ttype, bool is_optional=false, bool is_forced=false);
   string qualified_name(const t_type* ttype, const string& name);
   string base_type_name(t_base_type* tbase);
-  string declare_property(t_field* tfield, bool is_private);
+  string declare_property(t_field* tfield, bool is_private, t_struct* tstruct);
   string function_signature(t_function* tfunction);
   string async_function_signature(t_function* tfunction);
   string handler_call(t_function* tfunction);
+  int64_t integer_that_fits(t_base_type::t_base type, int64_t value);
   string double_literal(double value);
   string binary_literal(const string& value);
   void generate_undeclared_error_clause(ostream& out, t_function* tfunction);
@@ -329,14 +331,37 @@ private:
   }
 
   /**
-   * The value a field with default requiredness takes when the data being read
-   * leaves it out, or "" if its type has none (a union, or a struct that would
-   * have to contain itself). Such a field is optional on the wire: other
-   * languages, Python for one, do not write it while it is unset.
+   * The default value that the IDL gives a field of a struct, or "" if there is
+   * none, or none that Swift can have, such as {} for a union.
    */
-  string reader_default_value(t_field* tfield) {
-    if (field_is_optional(tfield) || tfield->get_req() == t_field::T_REQUIRED) {
+  string idl_default_value(t_field* tfield, t_struct* tstruct) {
+    if (tfield->get_value() == nullptr) {
       return "";
+    }
+    try {
+      std::ostringstream value;
+      render_const_value(value, tfield->get_type(), tfield->get_value(), tstruct);
+      return value.str();
+    } catch (const string&) {
+      return "";
+    }
+  }
+
+  /**
+   * The value a field takes when the data being read leaves it out, or "" if it
+   * has none. A writer can leave out a field that has its default value from the
+   * IDL. Without one, a field with default requiredness takes the default value
+   * of its type, unless that has none (a union, or a struct that would have to
+   * contain itself). Such a field is optional on the wire: other languages,
+   * Python for one, do not write it while it is unset.
+   */
+  string reader_default_value(t_field* tfield, t_struct* tstruct) {
+    if (tfield->get_req() == t_field::T_REQUIRED) {
+      return "";
+    }
+    string idl_default = idl_default_value(tfield, tstruct);
+    if (!idl_default.empty() || field_is_optional(tfield)) {
+      return idl_default;
     }
     try {
       std::ostringstream value;
@@ -356,6 +381,15 @@ private:
   bool union_is_recursive(t_struct* tunion);
   bool union_reaches(t_type* ttype, t_struct* target, std::set<t_struct*>& visited);
   void render_default_value(ostream& out, t_type* type, std::set<t_struct*>& in_progress);
+
+  /**
+   * The name of a type for a value of it, or "" if a member of the struct around
+   * the value has that name: Swift then finds the type from the context.
+   */
+  string value_type_name(t_type* type, t_struct* scope) {
+    string name = type_name(type);
+    return scope != nullptr && type_shadowed_by_member(name, scope) ? "" : name;
+  }
 
   string constants_declarations_;
 
@@ -670,9 +704,20 @@ void t_swift_generator::generate_consts(vector<t_const*> consts) {
   vector<t_const*>::iterator c_iter;
   for (c_iter = consts.begin(); c_iter != consts.end(); ++c_iter) {
     t_type* type = (*c_iter)->get_type();
-    const_interface << "public let " << capitalize((*c_iter)->get_name()) << " : " << type_name(type) << " = ";
-    render_const_value(const_interface, type, (*c_iter)->get_value());
-    const_interface << '\n' << '\n';
+    ostringstream value;
+    try {
+      render_const_value(value, type, (*c_iter)->get_value());
+    } catch (const string& error) {
+      // Other languages have such a value, a struct without a required field for example.
+      pwarning(1, "Swift does not get the constant %s. %s\n", (*c_iter)->get_name().c_str(),
+               error.c_str());
+      const_interface << "// Without the constant " << (*c_iter)->get_name() << ". " << error
+                      << '\n' << '\n';
+      continue;
+    }
+    const_interface << "public let " << capitalize((*c_iter)->get_name()) << " : "
+                    << type_name(type) << " = "
+                    << value.str() << '\n' << '\n';
   }
 
   // this gets spit into the header file in ::close_generator
@@ -790,12 +835,10 @@ void t_swift_generator::generate_swift_struct(ostream& out,
     sort(sorted.begin(), sorted.end(), [](t_field *a, t_field *b) { return (a->get_key() < b->get_key()); } );
     for (m_iter = sorted.begin(); m_iter != sorted.end(); ++m_iter) {
       out << '\n';
-      // TODO: Defaults
-
       string doc = (*m_iter)->get_doc();
       generate_docstring(out, doc);
 
-      out << indent() << declare_property(*m_iter, is_private) << '\n';
+      out << indent() << declare_property(*m_iter, is_private, tstruct) << '\n';
     }
 
     out << '\n';
@@ -844,7 +887,7 @@ void t_swift_generator::generate_old_swift_struct(ostream& out,
 
   for (m_iter = members.begin(); m_iter != members.end(); ++m_iter) {
     out << '\n';
-    out << indent() << declare_property(*m_iter, is_private) << '\n';
+    out << indent() << declare_property(*m_iter, is_private, tstruct) << '\n';
   }
 
   out << '\n';
@@ -900,6 +943,11 @@ void t_swift_generator::generate_swift_struct_init(ostream& out,
       }
       out << (*m_iter)->get_name() << ": "
           << maybe_escape_identifier(type_name((*m_iter)->get_type(), field_is_optional(*m_iter)));
+      // Only one of the initializers, so that a call always fits one of them.
+      if (!all && !is_private && !gen_cocoa_) {
+        string default_value = idl_default_value(*m_iter, tstruct);
+        out << (default_value.empty() ? "" : " = ") << default_value;
+      }
     }
     ++m_iter;
   }
@@ -1236,7 +1284,7 @@ void t_swift_generator::generate_swift_struct_reader(ostream& out,
     vector<t_field*>::const_iterator f_iter;
 
     for (f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
-      bool optional = field_is_optional(*f_iter) || !reader_default_value(*f_iter).empty();
+      bool optional = field_is_optional(*f_iter) || !reader_default_value(*f_iter, tstruct).empty();
       indent(out) << "var " << reader_local_name(*f_iter) << ": "
                   << type_name((*f_iter)->get_type(), optional, !optional) << '\n';
     }
@@ -1308,7 +1356,7 @@ void t_swift_generator::generate_swift_struct_reader(ostream& out,
 
     bool has_fields_to_validate = false;
     for (f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
-      if (!field_is_optional(*f_iter) && reader_default_value(*f_iter).empty()) {
+      if (!field_is_optional(*f_iter) && reader_default_value(*f_iter, tstruct).empty()) {
         has_fields_to_validate = true;
       }
     }
@@ -1317,7 +1365,7 @@ void t_swift_generator::generate_swift_struct_reader(ostream& out,
       indent(out) << "// Required fields" << '\n';
 
       for (f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
-        if (field_is_optional(*f_iter) || !reader_default_value(*f_iter).empty()) {
+        if (field_is_optional(*f_iter) || !reader_default_value(*f_iter, tstruct).empty()) {
           continue;
         }
         indent(out) << "try proto.validateValue(" << reader_local_name(*f_iter) << ", "
@@ -1333,7 +1381,7 @@ void t_swift_generator::generate_swift_struct_reader(ostream& out,
                 << "(";
     for (f_iter = fields.begin(); f_iter != fields.end();) {
       out << (*f_iter)->get_name() << ": " << reader_local_name(*f_iter);
-      string default_value = reader_default_value(*f_iter);
+      string default_value = reader_default_value(*f_iter, tstruct);
       if (!default_value.empty()) {
         out << " ?? " << default_value;
       }
@@ -2760,6 +2808,23 @@ string t_swift_generator::base_type_name(t_base_type* type) {
 }
 
 /**
+ * The lowest bits of an integer constant, as many as its type has. Swift does not
+ * compile a number that is out of range, but C++ does, and keeps these bits.
+ */
+int64_t t_swift_generator::integer_that_fits(t_base_type::t_base type, int64_t value) {
+  switch (type) {
+  case t_base_type::TYPE_I8:
+    return static_cast<int8_t>(value);
+  case t_base_type::TYPE_I16:
+    return static_cast<int16_t>(value);
+  case t_base_type::TYPE_I32:
+    return static_cast<int32_t>(value);
+  default:
+    return value;
+  }
+}
+
+/**
  * A Swift literal for a double. It has as many digits as exactly the same value
  * needs, and a decimal point, as -0 is an integer without a sign.
  */
@@ -2802,18 +2867,22 @@ string t_swift_generator::binary_literal(const string& value) {
 /**
  * Renders full constant value (as would be seen after an '=')
  *
+ * @param scope The struct whose declaration or extension holds the value, if any
  */
 void t_swift_generator::render_const_value(ostream& out,
                                            t_type* type,
-                                           t_const_value* value) {
+                                           t_const_value* value,
+                                           t_struct* scope) {
   type = get_true_type(type);
+  string name = value_type_name(type, scope);
+  string init = name.empty() ? ".init(" : name + "(";
 
   if (type->is_base_type()) {
     t_base_type::t_base tbase = ((t_base_type*)type)->get_base();
     switch (tbase) {
     case t_base_type::TYPE_STRING:
       if (type->is_binary()) {
-        out << type_name(type) << "(" << binary_literal(value->get_string()) << ")";
+        out << init << binary_literal(value->get_string()) << ")";
       } else {
         out << "\"" << get_escaped_string(value) << "\"";
       }
@@ -2825,10 +2894,10 @@ void t_swift_generator::render_const_value(ostream& out,
     case t_base_type::TYPE_I16:
     case t_base_type::TYPE_I32:
     case t_base_type::TYPE_I64:
-      out << type_name(type) << "(" << value->get_integer() << ")";
+      out << init << integer_that_fits(tbase, value->get_integer()) << ")";
       break;
     case t_base_type::TYPE_DOUBLE:
-      out << type_name(type) << "(";
+      out << init;
       if (value->get_type() == t_const_value::CV_INTEGER) {
         out << value->get_integer();
       } else {
@@ -2837,7 +2906,7 @@ void t_swift_generator::render_const_value(ostream& out,
       out << ")";
       break;
     case t_base_type::TYPE_UUID:
-      out << "UUID(uuidString: \"" << get_escaped_string(value) << "\")!";
+      out << init << "uuidString: \"" << get_escaped_string(value) << "\")!";
       break;
     default:
       throw "compiler error: no const of base type " + t_base_type::t_base_name(tbase);
@@ -2848,7 +2917,7 @@ void t_swift_generator::render_const_value(ostream& out,
     } else {
       t_enum_value* enum_value
           = ((t_enum*)type)->get_constant_by_name(value->get_identifier_name());
-      out << type_name(type) << "." << enum_case_name(enum_value, false);
+      out << name << "." << enum_case_name(enum_value, false);
     }
   } else if (type->is_struct() || type->is_xception()) {
 
@@ -2863,8 +2932,8 @@ void t_swift_generator::render_const_value(ostream& out,
         throw "constant error: a value of union " + type->get_name() + " needs exactly one field";
       }
       t_field* member = ((t_struct*)type)->get_field_by_name(val.begin()->first->get_string());
-      out << type_name(type) << "." << member->get_name() << "(val: ";
-      render_const_value(out, member->get_type(), val.begin()->second);
+      out << name << "." << member->get_name() << "(val: ";
+      render_const_value(out, member->get_type(), val.begin()->second, scope);
       out << ")";
       return;
     }
@@ -2883,7 +2952,7 @@ void t_swift_generator::render_const_value(ostream& out,
       }
     }
 
-    out << type_name(type) << "(";
+    out << init;
     bool first = true;
     for (f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
       t_field* tfield = *f_iter;
@@ -2899,6 +2968,11 @@ void t_swift_generator::render_const_value(ostream& out,
         }
       }
 
+      string idl_default = idl_default_value(tfield, scope);
+      if (field_value == nullptr && !use_all_fields_init && !idl_default.empty()) {
+        continue; // a default argument of the initializer
+      }
+
       if (!first) {
         out << ", ";
       }
@@ -2906,7 +2980,9 @@ void t_swift_generator::render_const_value(ostream& out,
       out << tfield->get_name() << ": ";
 
       if (field_value) {
-        render_const_value(out, tfield->get_type(), field_value);
+        render_const_value(out, tfield->get_type(), field_value, scope);
+      } else if (!idl_default.empty()) {
+        out << idl_default;
       } else if (optional) {
         out << "nil";
       } else if (tfield->get_req() == t_field::T_REQUIRED) {
@@ -2940,9 +3016,9 @@ void t_swift_generator::render_const_value(ostream& out,
 
     for (v_iter = val.begin(); v_iter != val.end();) {
 
-      render_const_value(out, ktype, v_iter->first);
+      render_const_value(out, ktype, v_iter->first, scope);
       out << ": ";
-      render_const_value(out, vtype, v_iter->second);
+      render_const_value(out, vtype, v_iter->second, scope);
 
       if (++v_iter != val.end()) {
         out << ", ";
@@ -2960,7 +3036,7 @@ void t_swift_generator::render_const_value(ostream& out,
 
     const vector<t_const_value*>& val = value->get_list();
     for (vector<t_const_value*>::const_iterator v_iter = val.begin(); v_iter != val.end();) {
-      render_const_value(out, etype, *v_iter);
+      render_const_value(out, etype, *v_iter, scope);
       if (++v_iter != val.end()) {
         out << ", ";
       }
@@ -3133,7 +3209,8 @@ void t_swift_generator::render_default_value(ostream& out,
     const vector<t_field*>& fields = tstruct->get_members();
     for (vector<t_field*>::const_iterator f_iter = fields.begin(); f_iter != fields.end();
          ++f_iter) {
-      if (field_is_optional(*f_iter)) {
+      // A default value from the IDL is a default argument of the initializer.
+      if (field_is_optional(*f_iter) || !idl_default_value(*f_iter, nullptr).empty()) {
         continue;
       }
       if (!first) {
@@ -3154,8 +3231,9 @@ void t_swift_generator::render_default_value(ostream& out,
  * Declares an Swift property.
  *
  * @param tfield The field to declare a property for
+ * @param tstruct The struct that has the field
  */
-string t_swift_generator::declare_property(t_field* tfield, bool is_private) {
+string t_swift_generator::declare_property(t_field* tfield, bool is_private, t_struct* tstruct) {
 
   string visibility = is_private ? (gen_cocoa_ ? "private" : "fileprivate") : "public";
 
@@ -3165,6 +3243,10 @@ string t_swift_generator::declare_property(t_field* tfield, bool is_private) {
 
   if (field_is_optional(tfield)) {
     render << (gen_cocoa_ ? " " : "") << ": " << type_name(tfield->get_type(), true);
+    if (!gen_cocoa_) {
+      string default_value = idl_default_value(tfield, tstruct);
+      render << (default_value.empty() ? "" : " = ") << default_value;
+    }
   }
   else {
     if (!gen_cocoa_) {
