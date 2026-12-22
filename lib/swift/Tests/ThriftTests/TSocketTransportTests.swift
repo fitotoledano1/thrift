@@ -249,14 +249,14 @@ class TSocketTransportTests: XCTestCase {
   }
 
   func testFailedConnectToAPathGivesTheReasonAndClosesTheSocket() {
-    let descriptor = lowestFreeDescriptor()
+    let before = openDescriptors()
     for _ in 0..<10 {
       XCTAssertThrowsError(try TSocketTransport(path: "/tmp/thrift-no-such-socket-\(getpid())")) {
         assertCode(of: $0, is: .notOpen)
         XCTAssertTrue("\($0)".contains(String(cString: strerror(ENOENT))), "\($0)")
       }
     }
-    XCTAssertLessThan(lowestFreeDescriptor(), descriptor + 10)
+    XCTAssertLessThan(openDescriptors(), before + 10)
   }
 
   func testConnectThrowsWhenNothingListens() throws {
@@ -367,11 +367,9 @@ func sendsWithoutDelay(_ descriptor: Int32) -> Bool {
   return getsockopt(descriptor, Int32(IPPROTO_TCP), TCP_NODELAY, &on, &length) == 0 && on != 0
 }
 
-/// The number that the next descriptor will get. It grows when descriptors leak.
-func lowestFreeDescriptor() -> Int32 {
-  let descriptor = open("/dev/null", O_RDONLY)
-  close(descriptor)
-  return descriptor
+/// The number of descriptors that the process has open.
+func openDescriptors() -> Int {
+  return (0..<4096).filter { fcntl($0, F_GETFD) != -1 }.count
 }
 
 /// The most memory that the process has used so far, in bytes.

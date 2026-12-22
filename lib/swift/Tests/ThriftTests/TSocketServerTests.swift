@@ -90,6 +90,17 @@ private class Client {
   }
 }
 
+/// Waits until `condition` is true, for 5 seconds at the most.
+private func eventually(_ condition: () -> Bool) -> Bool {
+  for _ in 0..<500 {
+    if condition() {
+      return true
+    }
+    usleep(10_000)
+  }
+  return false
+}
+
 /// Tells when it serves a client.
 private class ObservedServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, EchoProcessor> {
   var willServe: ((FileHandle) -> Void)?
@@ -127,6 +138,39 @@ class TSocketServerTests: XCTestCase {
 
   func testInit() throws {
     XCTAssertNoThrow(try startServer())
+  }
+
+  func testClosesTheConnectionOfAClientThatSendsNoMessage() throws {
+    let (_, port) = try startServer()
+    run {
+      let client = try Client(port: port)
+      try client.transport.write(data: Data([0xff, 0xff, 0xff, 0xff]))
+      XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
+      XCTAssertEqual(try Client(port: port).echo("a"), "a")
+    }
+  }
+
+  func testClosesTheConnectionAfterAnErrorOfTheHandler() throws {
+    let (_, port) = try startServer()
+    run {
+      let client = try Client(port: port)
+      try client.send("fail", "")
+      XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
+      XCTAssertEqual(try Client(port: port).echo("a"), "a")
+    }
+  }
+
+  func testFreesTheDescriptorsOfClientsThatHaveLeft() throws {
+    let (_, port) = try startServer()
+    run {
+      XCTAssertEqual(try Client(port: port).echo("a"), "a")
+      let before = openDescriptors()
+      for _ in 0..<50 {
+        XCTAssertEqual(try Client(port: port).echo("a"), "a")
+      }
+      XCTAssertTrue(eventually { openDescriptors() < before + 10 },
+                    "\(openDescriptors() - before) descriptors more than before")
+    }
   }
 
   func testServesOthersAfterAClientResetsItsConnection() throws {

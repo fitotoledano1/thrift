@@ -151,7 +151,7 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       let acceptedFD = accept(handle.fileDescriptor, nil, nil)
       TSocketTransport.sendWithoutDelay(on: acceptedFD)
       DispatchQueue.main.async {
-        self.connectionAccepted(FileHandle(fileDescriptor: acceptedFD))
+        self.connectionAccepted(FileHandle(fileDescriptor: acceptedFD, closeOnDealloc: true))
       }
     }
   }
@@ -182,12 +182,25 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     } catch let error {
       print("Error processing request: \(error)")
     }
+    try? transport.close()
+    close(clientSocket)
     DispatchQueue.main.async {
       NotificationCenter.default
         .post(name: Notification.Name(rawValue: TSocketServerClientConnectionFinished),
               object: nil,
               userInfo: [TSocketServerProcessorKey: self.processor,
                          TSocketServerTransportKey: transport])
+    }
+  }
+
+  /// Closes `clientSocket`. A program can keep the transport, so its connection
+  /// does not end by itself.
+  private func close(_ clientSocket: FileHandle) {
+    if #available(macOS 10.15.4, iOS 13.4, watchOS 6.2, tvOS 13.4, *) {
+      // closeFile() stops the process if this fails.
+      try? clientSocket.close()
+    } else {
+      clientSocket.closeFile()
     }
   }
 }
