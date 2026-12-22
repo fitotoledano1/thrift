@@ -161,6 +161,9 @@ public class TSocketTransport : TTransport {
   /// The socket, or -1 once the transport is closed.
   public var socketDescriptor: Int32
 
+  /// The limits for what the protocols read from this transport.
+  public var configuration = TConfiguration()
+
   /// The most seconds that a read or a write waits for the peer. After that it
   /// throws timedOut and closes the transport: the answer may still come, and the
   /// next call would take it for its own. 0, the default, sets no limit.

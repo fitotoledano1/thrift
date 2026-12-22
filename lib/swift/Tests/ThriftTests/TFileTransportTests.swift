@@ -56,6 +56,13 @@ class TFileTransportTests: XCTestCase {
     XCTAssertEqual(try reader.read(size: 10), Data([1, 2, 3]))
   }
 
+  func testConfigurationCanBeSet() throws {
+    let transport = try TFileTransport(filename: path)
+    XCTAssertEqual(transport.configuration.maxMessageSize, TConfiguration.defaultMaxMessageSize)
+    transport.configuration.maxMessageSize = 5
+    XCTAssertEqual(TBinaryProtocol(on: transport).transport.configuration.maxMessageSize, 5)
+  }
+
   func testOpeningAMissingFileThrows() {
     try? FileManager.default.removeItem(atPath: path)
     XCTAssertThrowsError(try TFileTransport(filename: path))

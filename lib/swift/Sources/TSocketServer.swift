@@ -63,6 +63,8 @@ private func startThread(_ body: @escaping () -> Void) -> Bool {
 open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processor: TProcessor> {
   var socketFileHandle: FileHandle
   let processor: Processor
+  /// The limits for what the server reads from its clients.
+  public let configuration: TConfiguration
   private let acceptQueue = DispatchQueue(label: "TSocketServer.accept")
   private var acceptSource: DispatchSourceRead?
   /// How many milliseconds to wait after accept has failed. It starts at 5 and
@@ -79,8 +81,10 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   public init(port: Int,
               inProtocol: InProtocol.Type,
               outProtocol: OutProtocol.Type,
-              processor: Processor) throws {
+              processor: Processor,
+              configuration: TConfiguration = TConfiguration()) throws {
     self.processor = processor
+    self.configuration = configuration
     guard let port = UInt16(exactly: port) else {
       throw TTransportError(error: .notOpen, message: "Invalid port: \(port)")
     }
@@ -139,8 +143,10 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   public init(path: String,
               inProtocol: InProtocol.Type,
               outProtocol: OutProtocol.Type,
-              processor: Processor) throws {
+              processor: Processor,
+              configuration: TConfiguration = TConfiguration()) throws {
       self.processor = processor
+      self.configuration = configuration
       // create a socket
       let socket = UnixSocket(path: path)
       let fd = socket.fd
@@ -241,7 +247,9 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   }
 
   open func createTransport(fileHandle: FileHandle) -> TTransport {
-    return TFileHandleTransport(fileHandle: fileHandle)
+    let transport = TFileHandleTransport(fileHandle: fileHandle)
+    transport.configuration = configuration
+    return transport
   }
 
   private func handleClientConnection(_ clientSocket: FileHandle, _ descriptor: Int32) {

@@ -30,6 +30,9 @@ import Foundation
 /// Uses C fopen/fread/fwrite,
 /// provided by Glibc in linux and Darwin on OSX/iOS
 public class TFileTransport: TTransport {
+  /// The limits for what the protocols read from this transport.
+  public var configuration = TConfiguration()
+
   // Non-optional: since Swift 6, Glibc imports fread/fwrite/fclose with a
   // nonnull FILE* (as Darwin already did), so an optional handle no longer
   // compiles on Linux.

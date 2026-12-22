@@ -86,6 +86,18 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertThrowsError(try transport.read(size: -1)) { assertCode(of: $0, is: .negativeSize) }
   }
 
+  func testConfigurationLimitsWhatAProtocolReads() throws {
+    transport.configuration.maxMessageSize = 5
+    let proto = TBinaryProtocol(on: transport)
+    XCTAssertEqual(write(peer, [0, 0, 0, 1, 97, 0, 0, 0, 2] as [UInt8], 9), 9)
+    XCTAssertEqual(try proto.read(), "a")
+    XCTAssertThrowsError(try proto.read() as String) {
+      guard case .sizeLimit(limit: 5, got: 6)? = ($0 as? TProtocolError)?.error else {
+        return XCTFail("\($0)")
+      }
+    }
+  }
+
   func testReadAndWriteReportSocketErrors() {
     let invalid = TSocketTransport(socketDescriptor: -1)
     XCTAssertThrowsError(try invalid.read(size: 4))

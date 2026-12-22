@@ -95,6 +95,12 @@ class TFileHandleTransportTests: XCTestCase {
     XCTAssertEqual(try transport.read(size: 3), Data([1, 2, 3]))
   }
 
+  func testConfigurationCanBeSet() {
+    XCTAssertEqual(transport.configuration.maxMessageSize, TConfiguration.defaultMaxMessageSize)
+    transport.configuration.maxMessageSize = 5
+    XCTAssertEqual(TBinaryProtocol(on: transport).transport.configuration.maxMessageSize, 5)
+  }
+
   func testNullDevice() throws {
     let transport = TFileHandleTransport(fileHandle: .nullDevice)
     try transport.write(data: Data([1, 2, 3]))

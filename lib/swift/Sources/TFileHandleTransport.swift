@@ -20,6 +20,9 @@
 import Foundation
 
 public class TFileHandleTransport: TTransport {
+  /// The limits for what the protocols read from this transport.
+  public var configuration = TConfiguration()
+
   var inputFileHandle: FileHandle
   var outputFileHandle: FileHandle
   

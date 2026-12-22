@@ -159,9 +159,11 @@ class TSocketServerTests: XCTestCase {
     servers = []
   }
 
-  private func startServer(port: Int = 0) throws -> (Server, port: Int) {
+  private func startServer(port: Int = 0, configuration: TConfiguration = TConfiguration())
+    throws -> (Server, port: Int) {
     let server = try Server(port: port, inProtocol: TBinaryProtocol.self,
-                            outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
+                            outProtocol: TBinaryProtocol.self, processor: EchoProcessor(),
+                            configuration: configuration)
     servers.append(server)
     return (server, localPort(of: server.socketFileHandle.fileDescriptor))
   }
@@ -234,6 +236,17 @@ class TSocketServerTests: XCTestCase {
       servers.removeLast().stop()
     }
     XCTAssertTrue(eventually { server == nil })
+  }
+
+  func testConfigurationLimitsTheMessagesOfClients() throws {
+    let (_, port) = try startServer(configuration: TConfiguration(maxMessageSize: 100))
+    run {
+      let client = try Client(port: port)
+      XCTAssertEqual(try client.echo("a"), "a")
+      try client.send("echo", String(repeating: "a", count: 100))
+      XCTAssertThrowsError(try client.receive())
+      XCTAssertEqual(try Client(port: port).echo("b"), "b")
+    }
   }
 
   func testServesClientsOnAPath() throws {
