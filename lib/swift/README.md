@@ -61,18 +61,40 @@ You can compile IDL sources for Swift with the following command:
 
 ## Client Example
 ```swift
-let transport = TSocketTransport(hostname: "localhost", port: 9090)!
-
-//  var proto = TCompactProtocol(transport: transport)
-let proto = TBinaryProtocol(on: transport)
-//  var client = HermesClient(inoutProtocol: proto)
-let client = ThriftTestClient(inoutProtocol: proto)
 do {
+    let transport = try TSocketTransport(hostname: "localhost", port: 9090, connectTimeout: 5)
+    transport.timeout = 10
+
+    let proto = TBinaryProtocol(on: transport)
+    let client = ThriftTestClient(inoutProtocol: proto)
     try client.testVoid()
 } catch let error {
     print("\(error)")
 }
 ```
+
+The timeouts are in seconds. Without them, a client waits for its server for as long as it
+takes. Once a read or a write has failed, the transport is closed: connect again for the next
+call.
+
+## Server Example
+```swift
+let server = try TSocketServer(port: 9090,
+                               inProtocol: TBinaryProtocol.self,
+                               outProtocol: TBinaryProtocol.self,
+                               processor: ThriftTestProcessor(service: handler),
+                               configuration: TConfiguration(maxMessageSize: 1024 * 1024),
+                               clientTimeout: 60)
+```
+
+`TSocketServer` listens on all IPv4 addresses of the machine until you call `stop()`. It serves
+each client on a thread of its own, so your handler has to guard what its calls share. You can
+leave out the last two arguments: the `configuration` has the limits for messages (see below), and
+after `clientTimeout` seconds without data the server ends a connection. `TFramedSocketServer` is
+the same for clients that use `TFramedTransport`.
+
+When a client has left, the server posts the notification `TSocketServerClientConnectionFinished` on
+the main queue. So the main thread has to run that queue, for example with `dispatchMain()`.
 
 ## Limits
 As in the other languages, the library limits what it reads from a peer. The limits are in the
@@ -118,7 +140,7 @@ func read() throws -> String
 func write(_ val: String) throws
 ```
 
-- Eliminated `THTTPTransport` that uses `NSURLConnection` due to it being deprecated and not available at all in Swift 3 for Linux.  `THTTPSessionTransport` from the Swift2/Cocoa library that uses `NSURLSession` has been renamed to `THTTPTransport` for this library and leverages `URLSession`, providing both synchronous (with semaphores) and asynchronous behavior.
+- Eliminated `THTTPTransport` that uses `NSURLConnection` due to it being deprecated and not available at all in Swift 3 for Linux.  `THTTPSessionTransport` from the Swift2/Cocoa library that uses `NSURLSession` leverages `URLSession`, providing both synchronous (with semaphores) and asynchronous behavior.
 - Probably some More things I've missed here.
 
 ## Generator Notes
@@ -158,8 +180,8 @@ that field is an Optional in Swift: otherwise nobody could construct a value.
 ##### Transports
 - [x] TSocketTransport - CFSocket and PosixSocket variants available. CFSocket variant only currently available for Darwin platforms
 - [x] TSSLSocketTransport - TLS 1.2 over TCP, checks the certificate and the host name. Currently only available for Darwin platforms
-- [x] THTTPTransport - Currently only available for Darwin platforms, Swift Foundation URLSession implementation needs completion on linux.
-- [x] TSocketServer - Uses CFSockets only for binding, should be working on linux
+- [x] THTTPSessionTransport - On Linux, `URLSession` does not tell how much of a response has arrived. So the size of one without a `Content-Length` is checked when it is complete.
+- [x] TSocketServer - Over TCP or a Unix domain socket
 - [x] TFramedTransport
 - [x] TMemoryBufferTransport
 - [x] TFileTransport - A few variants using File handles and file descriptors.
