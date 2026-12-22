@@ -254,3 +254,20 @@ enum Status {
   UNKNOWN = 0,
   READY = 1
 }
+
+/** The text of comments must not become code. */
+service DocumentedService {
+  /**
+   * Adds two numbers.
+   */
+  i32 add(
+    /** The first number,
+        on two lines */
+    1: i32 first,
+    /**
+     * The second number
+     *
+     * }}} not code
+     */
+    2: i32 second)
+}

@@ -222,6 +222,7 @@ public:
   void function_docstring(ostream& out, t_function* tfunction);
   void async_function_docstring(ostream& out, t_function* tfunction);
   void generate_docstring(ostream& out, string& doc);
+  void generate_parameters_docstring(ostream& out, t_struct* arglist);
 
   /** Swift 2/Cocoa carryover */
   string promise_function_signature(t_function* tfunction);
@@ -3407,6 +3408,28 @@ string t_swift_generator::function_signature(t_function* tfunction) {
 }
 
 /**
+ * Renders the part of a function docstring that describes the parameters. The
+ * comment for one of them can have several lines.
+ */
+void t_swift_generator::generate_parameters_docstring(ostream& out, t_struct* arglist) {
+  if (!arglist->get_members().empty()) {
+    indent(out) << "/// - Parameters:" << '\n';
+  }
+  for (t_field* tfield : arglist->get_members()) {
+    indent(out) << "///   - " << tfield->get_name() << ": ";
+    string prefix;
+    stringstream doc(tfield->get_doc());
+    for (string line; std::getline(doc, line);) {
+      if (!line.empty()) {
+        out << prefix << line;
+        prefix = "\n" + indent() + "///     ";
+      }
+    }
+    out << '\n';
+  }
+}
+
+/**
  * Renders a function docstring
  *
  * @param tfunction Function definition
@@ -3428,19 +3451,7 @@ void t_swift_generator::function_docstring(ostream& out, t_function* tfunction) 
     indent(out) << "///" << '\n';
 
     // Parameters
-    const vector<t_field*>& fields = tfunction->get_arglist()->get_members();
-    vector<t_field*>::const_iterator f_iter;
-    if (!fields.empty()) {
-      indent(out) << "/// - Parameters:" << '\n';
-      for (f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
-        indent(out) << "///   - " << (*f_iter)->get_name() << ": ";
-        string doc = (*f_iter)->get_doc();
-        if (!doc.empty() && doc[doc.length()-1] == '\n') {
-            doc.erase(doc.length()-1);
-        }
-        out << doc << '\n';
-      }
-    }
+    generate_parameters_docstring(out, tfunction->get_arglist());
 
     // Returns
     t_type* ttype = tfunction->get_returntype();
@@ -3481,19 +3492,7 @@ void t_swift_generator::async_function_docstring(ostream& out, t_function* tfunc
     indent(out) << "///" << '\n';
 
     // Parameters
-    const vector<t_field*>& fields = tfunction->get_arglist()->get_members();
-    vector<t_field*>::const_iterator f_iter;
-    if (!fields.empty()) {
-      indent(out) << "/// - Parameters:" << '\n';
-      for (f_iter = fields.begin(); f_iter != fields.end(); ++f_iter) {
-        indent(out) << "///   - " << (*f_iter)->get_name() << ": ";
-        string doc = (*f_iter)->get_doc();
-        if (!doc.empty() && doc[doc.length()-1] == '\n') {
-            doc.erase(doc.length()-1);
-        }
-        out << doc << '\n';
-      }
-    }
+    generate_parameters_docstring(out, tfunction->get_arglist());
 
     // completion
     indent(out) << "///   - completion: Result<" << type_name(tfunction->get_returntype())
