@@ -243,6 +243,30 @@ class TSocketTransportTests: XCTestCase {
     }
   }
 
+  #if os(Linux)
+  // Apple platforms refuse the connection instead of waiting.
+  func testConnectToAPathGoesOnAfterASignal() throws {
+    let path = "/tmp/thrift-\(UUID().uuidString)"
+    defer { unlink(path) }
+    let listener = UnixSocket(path: path)
+    defer { close(listener.fd) }
+    XCTAssertEqual(listener.bind(), 0)
+    XCTAssertEqual(listen(listener.fd, 0), 0)
+    let waiting = try TSocketTransport(path: path)
+
+    let signals = SignalSender(to: pthread_self())
+    defer { signals.stop() }
+    let accepted = expectation(description: "accepted")
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+      close(accept(listener.fd, nil, nil))
+      accepted.fulfill()
+    }
+    XCTAssertNoThrow(try TSocketTransport(path: path))
+    wait(for: [accepted], timeout: 5)
+    _ = waiting
+  }
+  #endif
+
   func testConnectRejectsAPathThatIsTooLong() {
     let path = "/tmp/" + String(repeating: "a", count: 200)
     XCTAssertThrowsError(try TSocketTransport(path: path)) { assertCode(of: $0, is: .notOpen) }

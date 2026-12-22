@@ -77,20 +77,26 @@ public class UnixSocket {
     fd = Sys.socket(AF_UNIX, SOCK_STREAM, 0);
 #endif
   }
+
   public func connect() -> Int32 {
-    let socketAddressCasted = withUnsafePointer(to: &socketAddress) {
-      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        return $0
-      }
+    return withSocketAddress { address, length in
+      var result: Int32
+      repeat {
+        result = Sys.connect(fd, address, length)
+      } while result != 0 && errno == EINTR
+      return result
     }
-    return Sys.connect(fd, socketAddressCasted, socklen_t(MemoryLayout<sockaddr_un>.size(ofValue: socketAddress)))
   }
+
   public func bind() -> Int32 {
-    let socketAddressCasted = withUnsafePointer(to: &socketAddress) {
+    return withSocketAddress { Sys.bind(fd, $0, $1) }
+  }
+
+  private func withSocketAddress(_ body: (UnsafePointer<sockaddr>, socklen_t) -> Int32) -> Int32 {
+    return withUnsafePointer(to: &socketAddress) {
       $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-        return $0
+        body($0, socklen_t(MemoryLayout<sockaddr_un>.size))
       }
     }
-    return Sys.bind(fd, socketAddressCasted, socklen_t(MemoryLayout<sockaddr_un>.size(ofValue: socketAddress)))
   }
 }

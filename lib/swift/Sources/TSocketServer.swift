@@ -114,14 +114,8 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
                                sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
       #endif
 
-      let ptr = withUnsafePointer(to: &addr) {
-        return UnsafePointer<UInt8>(OpaquePointer($0))
-      }
-
-      let address = Data(bytes: ptr, count: MemoryLayout<sockaddr_in>.size)
-
-      let cfaddr = address.withUnsafeBytes {
-        CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, $0.bindMemory(to: UInt8.self).baseAddress!, address.count, kCFAllocatorNull)
+      let cfaddr = withUnsafeBytes(of: &addr) {
+        CFDataCreate(kCFAllocatorDefault, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
       }
       if CFSocketSetAddress(sock, cfaddr) != CFSocketError.success { //kCFSocketSuccess {
         CFSocketInvalidate(sock)
