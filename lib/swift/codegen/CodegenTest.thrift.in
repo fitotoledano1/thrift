@@ -44,3 +44,33 @@ service FailingService {
   i32 fail(1: string how) throws (1: CodegenTestBase.BaseError error),
   void failVoid(1: string how)
 }
+
+union RecursiveUnion {
+  1: i32 leaf,
+  2: RecursiveUnion nested,
+  3: list<RecursiveUnion> nestedList,
+  4: RecursiveUnionHolder holder
+}
+
+struct RecursiveUnionHolder {
+  1: RecursiveUnion value
+}
+
+/** Contains itself through a field that is required and one that is not. */
+struct RequiredChild {
+  1: required RequiredParent parent
+}
+
+struct RequiredParent {
+  1: RequiredChild child,
+  2: i32 number
+}
+
+/** The annotated field already ends the recursion. */
+struct NullableChild {
+  1: NullableParent parent
+}
+
+struct NullableParent {
+  1: NullableChild child (swift.nullable = "")
+}

@@ -125,6 +125,11 @@ func write(_ val: String) throws
 *Most thrift libraries allow empty initialization of Structs, initializing `required` fields with nil/null/None (Python and Node generators).  Swift on the other hand requires initializers to initialize all non-Optional fields, and thus the Swift 3 generator does not provide default values (unlike the Swift 2/Cocoa generator).  In other languages, this allows the sending of NULL values in fields that are marked `required`, and thus will throw an error in Swift clients attempting to validate fields.  The `no_strict` option here will ignore the validation check, as well as behave similar to the Swift2/Cocoa generator and initialize required fields with empty initializers (where possible).
 
 
+#### Recursive types
+A struct can contain itself through an `optional` field, a container or a union.
+If it contains itself through a field that is neither `optional` nor `required`,
+that field is an Optional in Swift: otherwise nobody could construct a value.
+
 ## What's implemented
 #### Library
 ##### Transports

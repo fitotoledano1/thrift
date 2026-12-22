@@ -242,6 +242,9 @@ private:
     if (tfield->annotations_.find("swift.nullable") != tfield->annotations_.end() && tfield->get_req() != t_field::T_REQUIRED) {
       opt = true;
     }
+    if (recursive_fields_.count(tfield) != 0) {
+      opt = true;
+    }
     if (gen_cocoa_) { // Backwards compatibility, only if its actually "optional"
       opt = tfield->get_req() == t_field::T_OPTIONAL;
     }
@@ -332,11 +335,19 @@ private:
     }
   }
 
+  void find_recursive_fields(t_program* program,
+                             std::set<t_program*>& visited,
+                             std::set<t_field*>& found);
+  bool struct_requires(t_type* ttype, t_struct* target, std::set<t_struct*>& visited);
+
   bool union_is_recursive(t_struct* tunion);
   bool union_reaches(t_type* ttype, t_struct* target, std::set<t_struct*>& visited);
   void render_default_value(ostream& out, t_type* type, std::set<t_struct*>& in_progress);
 
   string constants_declarations_;
+
+  /** Fields with default requiredness that are optional in Swift, see find_recursive_fields(). */
+  std::set<t_field*> recursive_fields_;
 
   /**
    * File streams
@@ -381,6 +392,10 @@ void t_swift_generator::init_generator() {
   MKDIR(module_path.c_str());
 
   populate_reserved_words();
+  std::set<t_program*> visited;
+  std::set<t_field*> recursive_fields;
+  find_recursive_fields(program_, visited, recursive_fields);
+  recursive_fields_ = recursive_fields;
 
   // we have a .swift declarations file...
   string f_decl_name = name + ".swift";
@@ -2921,6 +2936,65 @@ void t_swift_generator::render_const_value(ostream& out,
     throw "compiler error: no const of type " + type->get_name();
   }
 
+}
+
+/**
+ * Finds the fields with default requiredness through which a struct contains
+ * itself, in a program and the ones it includes. If such a field were not
+ * optional in Swift, a value of the struct would need another one without end:
+ * nobody could construct it, and reading would fail at the innermost one.
+ */
+void t_swift_generator::find_recursive_fields(t_program* program,
+                                              std::set<t_program*>& visited,
+                                              std::set<t_field*>& found) {
+  if (!visited.insert(program).second) {
+    return;
+  }
+  for (t_program* include : program->get_includes()) {
+    find_recursive_fields(include, visited, found);
+  }
+  for (t_struct* tstruct : program->get_objects()) {
+    if (tstruct->is_union()) {
+      continue;
+    }
+    for (t_field* tfield : tstruct->get_members()) {
+      std::set<t_struct*> seen;
+      if (tfield->get_req() != t_field::T_REQUIRED && !field_is_optional(tfield)
+          && struct_requires(tfield->get_type(), tstruct, seen)) {
+        found.insert(tfield);
+      }
+    }
+  }
+}
+
+/**
+ * Whether every value of a type contains a value of the target struct. That goes
+ * through the fields of structs that are not optional. Containers can be empty,
+ * and a union can hold another member.
+ */
+bool t_swift_generator::struct_requires(t_type* ttype,
+                                        t_struct* target,
+                                        std::set<t_struct*>& visited) {
+  t_type* type = get_true_type(ttype);
+  if (!type->is_struct() && !type->is_xception()) {
+    return false;
+  }
+  t_struct* tstruct = (t_struct*)type;
+  if (tstruct->is_union()) {
+    return false;
+  }
+  if (tstruct == target) {
+    return true;
+  }
+  if (!visited.insert(tstruct).second) {
+    return false;
+  }
+  for (t_field* tfield : tstruct->get_members()) {
+    if (!field_is_optional(tfield) && struct_requires(tfield->get_type(), target, visited)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
