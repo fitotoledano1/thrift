@@ -386,8 +386,9 @@ public class TSocketTransport : TTransport {
       let written = data.withUnsafeBytes {
         Sys.write(descriptor, $0.baseAddress! + offset, data.count - offset)
       }
-      let code = errno
-      if written < 0 {
+      // A write that takes nothing would go on taking nothing.
+      let code = written == 0 ? EPIPE : errno
+      if written <= 0 {
         if code == EINTR {
           continue
         }
