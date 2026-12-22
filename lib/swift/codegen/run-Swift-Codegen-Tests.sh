@@ -67,6 +67,11 @@ for idl in "$root"/test/*.thrift "$root"/test/v0.16/*.thrift "$work"/codegen/*.t
   targets+=("$target")
 done
 
+# The options of the generator, all at once. With namespaced, every IDL file is a
+# module of its own, with the name of the file.
+"$thrift" --gen swift:namespaced,async_clients,debug_descriptions,safe_enums -r \
+  -out "$work/Sources" "$work/codegen/CodegenTest.thrift"
+
 mkdir -p "$work/Tests"
 cp -R "$here/CodegenTests" "$work/Tests/"
 # The tests need the generated modules that they import.
@@ -85,7 +90,9 @@ tested="$(sed -n 's/^import \(Gen_.*\)$/"\1"/p' "$here"/CodegenTests/*.swift |
   for target in "${targets[@]}"; do
     echo "    .target(name: \"$target\", dependencies: [$thrift]),"
   done
-  echo "    .testTarget(name: \"CodegenTests\", dependencies: [$thrift, $tested]),"
+  echo "    .target(name: \"CodegenTestBase\", dependencies: [$thrift]),"
+  echo "    .target(name: \"CodegenTest\", dependencies: [$thrift, \"CodegenTestBase\"]),"
+  echo "    .testTarget(name: \"CodegenTests\", dependencies: [$thrift, \"CodegenTest\", $tested]),"
   echo '  ]'
   echo ')'
 } > "$work/Package.swift"

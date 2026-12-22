@@ -569,6 +569,13 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   vector<t_enum_value*>::iterator c_iter;
   // An enum without values has it too: no code could use a Swift enum without cases.
   bool has_unknown_case = safe_enums_ || constants.empty();
+  string unknown_case = "unknown";
+  for (c_iter = constants.begin(); c_iter != constants.end(); ++c_iter) {
+    if (enum_case_name(*c_iter) == unknown_case) {
+      unknown_case = "unknownValue"; // no other name has a capital letter
+      break;
+    }
+  }
 
   for (c_iter = constants.begin(); c_iter != constants.end(); ++c_iter) {
     f_decl_ << indent() << "case " << enum_case_name(*c_iter) << '\n';
@@ -576,7 +583,7 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
 
   // unknown associated value case for safety and similar behavior to other languages
   if (has_unknown_case) {
-    f_decl_ << indent() << "case unknown(Int32)" << '\n';
+    f_decl_ << indent() << "case " << unknown_case << "(Int32)" << '\n';
   }
   f_decl_ << '\n';
 
@@ -618,7 +625,7 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
             << (*c_iter)->get_value() << '\n';
   }
   if (has_unknown_case) {
-    f_decl_ << indent() << "case .unknown(let value): return value" << '\n';
+    f_decl_ << indent() << "case ." << unknown_case << "(let value): return value" << '\n';
   }
   f_decl_ << indent() << "}" << '\n';
   block_close(f_decl_);
@@ -635,7 +642,7 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   if (!has_unknown_case) {
     f_decl_ << indent() << "default: return nil" << '\n';
   } else {
-    f_decl_ << indent() << "default: self = .unknown(rawValue)" << '\n';
+    f_decl_ << indent() << "default: self = ." << unknown_case << "(rawValue)" << '\n';
   }
   f_decl_ << indent() << "}" << '\n';
   block_close(f_decl_);
@@ -1608,7 +1615,10 @@ void t_swift_generator::generate_swift_struct_printable_extension(ostream& out, 
 
   block_open(out);
   out << '\n';
-  indent(out) << "public var description : String";
+  // CustomDebugStringConvertible asks for debugDescription
+  indent(out) << "public var "
+              << (debug_descriptions_ && !gen_cocoa_ ? "debugDescription" : "description")
+              << " : String";
   block_open(out);
   indent(out) << "var desc = \"" << tstruct->get_name();
 
@@ -1623,6 +1633,7 @@ void t_swift_generator::generate_swift_struct_printable_extension(ostream& out, 
         }
         out << "\"" << '\n';
       }
+      indent(out) << "desc += \")\"" << '\n';
     } else {
       out << ".\"" << '\n';
       indent(out) << "switch self {" << '\n';
@@ -1817,6 +1828,10 @@ void t_swift_generator::generate_swift_service_protocol_async(ostream& out, t_se
     generate_docstring(out, doc);
   }
   indent(out) << "public protocol " << tservice->get_name() << "Async";
+  t_service* parent = tservice->get_extends();
+  if (parent != nullptr && !gen_cocoa_) {
+    out << " : " << qualified_name(parent, parent->get_name()) << "Async";
+  }
 
   block_open(out);
   if (!gen_cocoa_) {  out << '\n'; }
@@ -2316,6 +2331,7 @@ void t_swift_generator::generate_swift_service_client_async_implementation(ostre
     indent(out) << "public " << async_function_signature(*f_iter);
     block_open(out);
     out << '\n';
+    string error_completion_call = "completion(.failure(error))";
     out << indent() << "let transport   = factory.newTransport()" << '\n'
         << indent() << "let proto = Protocol(on: transport)" << '\n'
         << '\n';
@@ -2328,7 +2344,7 @@ void t_swift_generator::generate_swift_service_client_async_implementation(ostre
     indent_down();
     out << indent() << "} catch let error {" << '\n';
     indent_up();
-    out << indent() << "completion(.error(error))" << '\n';
+    out << indent() << error_completion_call << '\n' << indent() << "return" << '\n';
     block_close(out);
 
     out << '\n';
@@ -2336,13 +2352,12 @@ void t_swift_generator::generate_swift_service_client_async_implementation(ostre
     bool ret_is_void = (*f_iter)->get_returntype()->is_void();
     bool is_oneway = (*f_iter)->is_oneway();
 
-    string error_completion_call = "completion(.error(error))";
     indent(out) << "transport.flush";
     block_open(out);
     out << indent() << "(trans, error) in" << '\n' << '\n';
     out << indent() << "if let error = error";
     block_open(out);
-    out << indent() << error_completion_call << '\n';
+    out << indent() << error_completion_call << '\n' << indent() << "return" << '\n';
     block_close(out);
 
     if (!is_oneway) {

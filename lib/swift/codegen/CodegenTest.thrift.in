@@ -248,3 +248,9 @@ service protocol {
 service import extends protocol {
   void Type(1: i32 var)
 }
+
+/** The option safe_enums adds a case for numbers that the IDL does not define. */
+enum Status {
+  UNKNOWN = 0,
+  READY = 1
+}
