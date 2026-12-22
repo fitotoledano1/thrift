@@ -147,6 +147,61 @@ class TFramedTransportTests: XCTestCase {
     XCTAssertEqual(try framed.readAll(size: 2), Data([7, 8]))
   }
 
+  private func assertRefused(_ size: UInt32, _ framed: (TTransport) -> TFramedTransport,
+                             _ code: TTransportError.ErrorCode, line: UInt = #line) {
+    let input = RecordingTransport(withUnsafeBytes(of: size.bigEndian) { Data($0) })
+    // Small reads as well, which are far below the limit
+    XCTAssertThrowsError(try framed(input).read(size: 1), line: line) { error in
+      XCTAssertEqual((error as? TTransportError)?.error.thriftErrorCode, code.thriftErrorCode,
+                     "\(error)", line: line)
+    }
+    XCTAssertTrue(input.isClosed, line: line)
+    XCTAssertEqual(input.largestRead, 4, line: line)
+  }
+
+  func testFramesOverTheLimitAreRefused() throws {
+    let tooLarge = TTransportError.ErrorCode.sizeLimit(limit: 0, got: 0)
+    assertRefused(16_384_001, { TFramedTransport(transport: $0) }, tooLarge)
+    assertRefused(101, { TFramedTransport(transport: $0, maxSize: 100) }, tooLarge)
+    assertRefused(0x8000_0000, { TFramedTransport(transport: $0) }, .negativeSize)
+    assertRefused(0xFFFF_FFFF, { TFramedTransport(transport: $0) }, .negativeSize)
+    assertRefused(101, {
+      let framed = TFramedTransport(transport: $0)
+      framed.configuration.maxFrameSize = 100
+      return framed
+    }, tooLarge)
+    // The smaller one of the two limits holds.
+    assertRefused(101, {
+      let framed = TFramedTransport(transport: $0)
+      framed.configuration.maxMessageSize = 100
+      return framed
+    }, tooLarge)
+  }
+
+  func testFramesUpToTheLimitAreRead() throws {
+    let frame = Data([0, 0, 0, 100]) + Data(repeating: 7, count: 100)
+    let framed = TFramedTransport(transport: RecordingTransport(frame + frame), maxSize: 100)
+    XCTAssertEqual(try framed.readAll(size: 200), Data(repeating: 7, count: 200))
+  }
+
+  func testDeclaredSizesAreHeldToTheFrame() throws {
+    // A frame with the size of a string, a list or a map only. The next one has enough bytes.
+    let next = Data([0, 0, 0, 50]) + Data(count: 50)
+    for (bytes, read) in [([0, 0, 0, 20], { _ = try $0.read() as Data }),
+                          ([8, 0, 0, 0, 2], { _ = try $0.readListBegin() }),
+                          ([8, 0, 0, 0, 2], { _ = try $0.readSetBegin() }),
+                          ([8, 8, 0, 0, 0, 2], { _ = try $0.readMapBegin() })]
+      as [([UInt8], (TProtocol) throws -> Void)] {
+      let frame = Data([0, 0, 0, UInt8(bytes.count)]) + Data(bytes)
+      let proto = TBinaryProtocol(on: TFramedTransport(transport: RecordingTransport(frame + next)))
+      XCTAssertThrowsError(try read(proto)) { error in
+        guard case .sizeLimit? = (error as? TProtocolError)?.error else {
+          return XCTFail("\(error)")
+        }
+      }
+    }
+  }
+
   func testUnsafeBitcastUpdate() {
     let value: Double = 3.14159
     let val: Int64 = 31415926

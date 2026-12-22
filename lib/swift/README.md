@@ -76,18 +76,29 @@ do {
 
 ## Limits
 As in the other languages, the library limits what it reads from a peer. The limits are in the
-`TConfiguration` of a transport; the protocols on top of it take them from there:
+`configuration` of a transport, a `TConfiguration`, and the protocols on top of it take them from
+there:
 
 ```swift
 let framed = TFramedTransport(transport: transport)
-framed.configuration.recursionLimit = 32
+framed.configuration.maxMessageSize = 1024 * 1024
+framed.configuration.maxContainerSize = 10000
 ```
 
-| Property         | Default | Limit |
-| ---------------- | ------- | ----- |
-| `recursionLimit` | 64      | How deep structs may be nested. Holds for writing as well. |
+| Property           | Default         | Limit |
+| ------------------ | --------------- | ----- |
+| `maxMessageSize`   | 104857600 bytes | The size of a message, or of a struct that is read outside of a message. |
+| `maxFrameSize`     | 16384000 bytes  | The size of a frame in `TFramedTransport`. If `maxMessageSize` is smaller, that is the limit. |
+| `recursionLimit`   | 64              | How deep structs may be nested. Holds for writing as well. |
+| `maxContainerSize` | none            | The number of elements of a list, set or map. |
 
-Data over a limit ends with a `TProtocolError`: `.depthLimit` for `recursionLimit`.
+A message over a limit ends with a `TProtocolError`: `.depthLimit` for the `recursionLimit` and
+`.sizeLimit` for the others. For a frame that is too large, `TFramedTransport` closes the connection
+and throws a `TTransportError.sizeLimit`; the binary and the compact protocol make it a
+`TProtocolError` with the same text. Raise a limit if your messages need it.
+
+A transport of your own has the default limits. To make them adjustable, give it a property
+`var configuration: TConfiguration`.
 
 The generated code counts the structs that it reads. Code from an older compiler does not, so
 generate it again. A protocol class of your own has to store `recursionDepth` to have this limit.

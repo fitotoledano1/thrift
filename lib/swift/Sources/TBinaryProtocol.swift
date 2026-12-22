@@ -25,6 +25,8 @@ public struct TBinaryProtocolVersion {
 }
 
 public class TBinaryProtocol: TProtocol {
+  /// The longest method name to read from a message without a version, or 0. For the size of
+  /// messages, see `TConfiguration.maxMessageSize`.
   public var messageSizeLimit: UInt32  = 0
   
   public var transport: TTransport
@@ -36,6 +38,7 @@ public class TBinaryProtocol: TProtocol {
 
   private var strictRead: Bool
   private var strictWrite: Bool
+  private var budget = TMessageBudget()
   
   var currentMessageName: String?
   var currentFieldName: String?
@@ -53,23 +56,36 @@ public class TBinaryProtocol: TProtocol {
     self.strictRead = TBinaryProtocol.strictRead
   }
   
-  /// Reads `size` bytes. The indices of the result start at 0, also if the transport returns a
-  /// slice of a larger buffer.
   private func readBytes(_ size: Int) throws -> Data {
+    budget.beginValue(in: self)
+    try budget.take(size, in: self)
     var data = Data()
     try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      data = try self.transport.readAll(size: size)
+      data = try self.transport.readPieces(size: size)
     }
-    return data.startIndex == 0 ? data : Data(data)
+    return data
   }
 
   func readStringBody(_ size: Int) throws -> String {
+    try budget.checkSize(Int64(size), in: self)
     return String(data: try readBytes(size), encoding: String.Encoding.utf8) ?? ""
   }
   
+  /// The fewest bytes that a value of a type takes.
+  private func minimumSize(of type: TType) -> Int {
+    switch type {
+    case .stop, .void, .bool, .i8, .struct: return 1
+    case .i16: return 2
+    case .i32, .string, .map, .set, .list: return 4
+    case .i64, .double: return 8
+    case .uuid: return 16
+    }
+  }
+
   /// Mark: - TProtocol
   
   public func readMessageBegin() throws -> (String, TMessageType, Int32) {
+    budget.beginMessage(in: self)
     let size: Int32 = try read()
     var messageName = ""
     var type = TMessageType.exception
@@ -88,7 +104,7 @@ public class TBinaryProtocol: TProtocol {
         throw TProtocolError(error: .invalidData,
                              message: errorMessage)
       }
-      if messageSizeLimit > 0 && size > Int32(messageSizeLimit) {
+      if messageSizeLimit > 0 && size > messageSizeLimit {
         throw TProtocolError(error: .sizeLimit(limit: Int(messageSizeLimit), got: Int(size)))
       }
       
@@ -101,10 +117,11 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func readMessageEnd() throws {
-    return
+    budget.endMessage()
   }
   
   public func readStructBegin() throws -> String {
+    budget.beginStruct(in: self)
     return ""
   }
   
@@ -142,6 +159,8 @@ public class TBinaryProtocol: TProtocol {
     if size < 0 {
       throw TProtocolError(error: .negativeSize, message: "Negative size")
     }
+    let entrySize = minimumSize(of: keyType) + minimumSize(of: valueType)
+    try budget.checkContainer(size, elementSize: entrySize, in: self)
     return (keyType, valueType, size)
   }
   
@@ -159,6 +178,7 @@ public class TBinaryProtocol: TProtocol {
     if size < 0 {
       throw TProtocolError(error: .negativeSize, message: "Negative size")
     }
+    try budget.checkContainer(size, elementSize: minimumSize(of: elementType), in: self)
     return (elementType, size)
   }
   
@@ -175,6 +195,7 @@ public class TBinaryProtocol: TProtocol {
     if size < 0 {
       throw TProtocolError(error: .negativeSize, message: "Negative size")
     }
+    try budget.checkContainer(size, elementSize: minimumSize(of: elementType), in: self)
     return (elementType, size)
   }
   
@@ -247,6 +268,7 @@ public class TBinaryProtocol: TProtocol {
     if size < 0 {
       throw TProtocolError(error: .negativeSize, message: "Negative size")
     }
+    try budget.checkSize(Int64(size), in: self)
     return try readBytes(size)
   }
   

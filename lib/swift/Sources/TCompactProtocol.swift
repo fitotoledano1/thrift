@@ -62,6 +62,8 @@ public class TCompactProtocol: TProtocol {
   
   var currentMessageName: String?
 
+  private var budget = TMessageBudget()
+
   public required init(on transport: TTransport) {
     self.transport = transport
   }
@@ -128,16 +130,30 @@ public class TCompactProtocol: TProtocol {
     }
   }
   
-  /// Reads `size` bytes. The indices of the result start at 0, also if the transport returns a
-  /// slice of a larger buffer.
   func readBinary(_ size: Int) throws -> Data {
+    budget.beginValue(in: self)
+    try budget.take(size, in: self)
     var result = Data()
-    if size != 0 {
-      try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-        result = try self.transport.readAll(size: size)
-      }
+    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
+      result = try self.transport.readPieces(size: size)
     }
-    return result.startIndex == 0 ? result : Data(result)
+    return result
+  }
+
+  /// Reads the size of a string or a binary.
+  private func readSize() throws -> Int {
+    let size = try readContainerSize(try readVarint32())
+    try budget.checkSize(Int64(size), in: self)
+    return Int(size)
+  }
+
+  /// The fewest bytes that a value of a type takes.
+  private func minimumSize(of type: TType) -> Int {
+    switch type {
+    case .double: return 8
+    case .uuid: return 16
+    default: return 1
+    }
   }
   
   func readVarint32() throws -> UInt32 {
@@ -244,6 +260,7 @@ public class TCompactProtocol: TProtocol {
   /// Mark: - TProtocol  
   
   public func readMessageBegin() throws -> (String, TMessageType, Int32) {
+    budget.beginMessage(in: self)
     let protocolId: UInt8 = try read()
     
     if protocolId != TCompactProtocol.protocolID {
@@ -271,9 +288,12 @@ public class TCompactProtocol: TProtocol {
     return (name, mtype, sequenceId)
   }
   
-  public func readMessageEnd() throws { }
+  public func readMessageEnd() throws {
+    budget.endMessage()
+  }
   
   public func readStructBegin() throws -> String {
+    budget.beginStruct(in: self)
     lastField.append(lastFieldId)
     lastFieldId = 0
     return ""
@@ -328,12 +348,12 @@ public class TCompactProtocol: TProtocol {
   public func readFieldEnd() throws { }
   
   public func read() throws -> String {
-    let length = try readVarint32()
+    let length = try readSize()
     
     var result: String
     
     if length != 0 {
-      let data = try readBinary(Int(length))
+      let data = try readBinary(length)
       result = String(data: data, encoding: String.Encoding.utf8) ?? ""
     } else {
       result = ""
@@ -393,8 +413,7 @@ public class TCompactProtocol: TProtocol {
   }
   
   public func read() throws -> Data {
-    let length = try readVarint32()
-    return try readBinary(Int(length))
+    return try readBinary(try readSize())
   }
   
   public func read() throws -> UUID {
@@ -411,6 +430,8 @@ public class TCompactProtocol: TProtocol {
     let keyType = try ttype(keyAndValueType >> 4)
     let valueType = try ttype(keyAndValueType & 0xF)
     
+    let entrySize = minimumSize(of: keyType) + minimumSize(of: valueType)
+    try budget.checkContainer(size, elementSize: entrySize, in: self)
     return (keyType, valueType, size)
   }
 
@@ -418,7 +439,7 @@ public class TCompactProtocol: TProtocol {
   /// does not fit in an i32 is invalid data.
   func readContainerSize(_ size: UInt32) throws -> Int32 {
     guard let count = Int32(exactly: size) else {
-      throw TProtocolError(error: .negativeSize, message: "Container size out of range: \(size)")
+      throw TProtocolError(error: .negativeSize, message: "Size out of range: \(size)")
     }
     return count
   }
@@ -439,7 +460,9 @@ public class TCompactProtocol: TProtocol {
     }
     let elementType = try ttype(sizeAndType & 0x0F)
     
-    return (elementType, try readContainerSize(size))
+    let count = try readContainerSize(size)
+    try budget.checkContainer(count, elementSize: minimumSize(of: elementType), in: self)
+    return (elementType, count)
   }
   
   public func readListEnd() throws { }
