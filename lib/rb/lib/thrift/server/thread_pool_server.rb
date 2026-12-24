@@ -75,9 +75,10 @@ module Thrift
 
           Thread.new(next_worker_id) do |worker_id|
             Thread.current.name = "thrift.pool.#{worker_id}"
+            serving = false
             accept_clients do |client|
-              trans = @transport_factory.get_transport(client)
-              prot = @protocol_factory.get_protocol(trans)
+              serving = true
+              trans, prot = wrap_client(client)
               begin
                 process_client(client, prot)
               rescue => e
@@ -90,10 +91,12 @@ module Thrift
               ensure
                 close_client(client, trans)
               end
+              serving = false
             end
           rescue => e
-            if e.is_a?(IOError) && @server_transport.closed?
-              # accept raises IOError once the server transport is closed.
+            if !serving && e.is_a?(IOError) && @server_transport.closed?
+              # accept raises IOError once the server transport is closed. An
+              # IOError from serving a client is an error like any other.
               accepting = false
             elsif @running
               # Only rescuable_serve reads the queue; under serve it would only grow.

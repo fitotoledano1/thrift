@@ -118,6 +118,37 @@ describe "NonblockingServer" do
     expect(Timeout.timeout(5) { server.shutdown(1) }).to be_nil
   end
 
+  # Interrupts the thread, as Timeout does, from another thread.
+  def interrupt(thread)
+    Thread.new { thread.raise Timeout::Error, "interrupted" }.join
+  end
+
+  def expect_stopped(threads)
+    threads.each { |thread| expect(thread.join(2)).to equal(thread) }
+  ensure
+    threads.each(&:kill)
+  end
+
+  it "stops its IO thread and workers when an interrupt lands in serve as it starts them" do
+    transport = Thrift::ServerSocket.new("localhost", 0)
+    server = Thrift::NonblockingServer.new(nil, transport, nil, nil, 1, Logger.new(nil))
+    started = Queue.new
+    allow_any_instance_of(Thrift::NonblockingServer::IOManager).to receive(:spawn).and_wrap_original do |spawn|
+      spawn.call
+      iom = spawn.receiver
+      Timeout.timeout(2) { sleep 0.01 until iom.instance_variable_get(:@worker_threads)&.size == 1 }
+      started << [iom.instance_variable_get(:@iom_thread), *iom.instance_variable_get(:@worker_threads)]
+      interrupt(Thread.current) # the thread running serve
+    end
+    serve = Thread.new do
+      Thread.current.report_on_exception = false
+      server.serve
+    end
+
+    expect { serve.join(5) }.to raise_error(Timeout::Error, "interrupted")
+    expect_stopped(Timeout.timeout(1) { started.pop })
+  end
+
   describe Thrift::NonblockingServer do
     before(:each) do
       @port = available_port
@@ -270,6 +301,63 @@ describe "NonblockingServer" do
       end
     end
 
+    # A TLS read can have to write first: OpenSSL answers a TLS 1.3 key update
+    # request while it reads, and a client that does not read can leave no room
+    # for the answer. The read then returns :wait_writable, while the bytes it
+    # could not read yet keep the connection readable.
+    it "waits for room to write before it reads again a connection whose read has to write first" do
+      reads = 0
+      accepted = Queue.new
+      allow(@transport).to receive(:accept).and_wrap_original do |accept|
+        socket = accept.call
+        socket.to_io.setsockopt(Socket::SOL_SOCKET, Socket::SO_SNDBUF, 4096)
+        # Like OpenSSL with a record it has yet to send: each read first
+        # writes as much of it as the kernel takes.
+        socket.instance_variable_set(:@unsent, "x".b * 1_000_000)
+        socket.define_singleton_method(:read_nonblock) do |sz, buffer|
+          reads += 1
+          unless @unsent.empty?
+            begin
+              written = to_io.write_nonblock(@unsent, exception: false)
+            rescue SystemCallError => e
+              # As Thrift::Socket#read_nonblock does with any error.
+              close
+              raise Thrift::TransportException.new(Thrift::TransportException::NOT_OPEN, e.message)
+            end
+            @unsent = @unsent.byteslice(written..) if written.is_a?(Integer)
+            return :wait_writable unless @unsent.empty?
+          end
+          super(sz, buffer)
+        end
+        accepted << socket
+        socket
+      end
+      # Its receive buffer is set before it connects, so that it is small.
+      address = @transport.to_io.local_address
+      tcp = Socket.new(address.afamily, :STREAM)
+      tcp.setsockopt(Socket::SOL_SOCKET, Socket::SO_RCVBUF, 4096)
+      tcp.connect(address)
+      transport = Thrift::FramedTransport.new(Thrift::IOStreamTransport.new(tcp, tcp))
+      client = SpecNamespace::NonblockingService::Client.new(Thrift::BinaryProtocol.new(transport))
+      Timeout.timeout(2) { accepted.pop }
+
+      client.send_greeting(true)
+      # The reads stop once the kernel holds all it takes of what the client
+      # does not read; how many writes that takes depends on the platform.
+      Timeout.timeout(3) do
+        loop do
+          before = reads
+          sleep 0.2
+          break if reads == before
+        end
+      end
+
+      Timeout.timeout(5) { tcp.read(1_000_000) }
+      expect(Timeout.timeout(2) { client.recv_greeting }).to eq(SpecNamespace::Hello.new)
+    ensure
+      tcp&.close
+    end
+
     it "answers every call of many that arrive in one write" do
       calls = 5000
       request = Thrift::MemoryBufferTransport.new
@@ -378,7 +466,7 @@ describe "NonblockingServer" do
         close: nil,
       )
       allow(server_transport).to receive(:accept).and_raise(error)
-      io_manager = double("IOManager", ensure_closed: nil, error: nil)
+      io_manager = double("IOManager", spawn: nil, ensure_closed: nil, error: nil)
       server = Thrift::NonblockingServer.new(
         double("processor"),
         server_transport,
@@ -387,7 +475,7 @@ describe "NonblockingServer" do
         1,
         Logger.new(IO::NULL),
       )
-      allow(server).to receive(:start_io_manager).and_return(io_manager)
+      allow(Thrift::NonblockingServer::IOManager).to receive(:new).and_return(io_manager)
       allow(server).to receive(:select).and_return([[server_transport], nil, nil])
 
       expect { server.serve }.to raise_error(error)
@@ -745,6 +833,26 @@ describe "NonblockingServer" do
       buffer = io_manager.instance_variable_get(:@buffers).fetch(connection)
       expect(buffer).to eq(next_frame)
       expect(StringStorage.shared?(buffer)).to be(false)
+    end
+
+    it "keeps the bytes of each connection apart when their reads take turns" do
+      io_manager = build_io_manager(max_frame_size: 100)
+      frames = %w[a b].map { |letter| [50].pack("N") + (letter * 50) }
+      buffers = []
+      connections = frames.map do |frame|
+        parts = [frame.byteslice(0, 30), frame.byteslice(30..)]
+        double("connection", open?: true).tap do |connection|
+          allow(connection).to receive(:read_nonblock) do |_size, buffer|
+            buffers << buffer
+            buffer.replace(parts.shift)
+          end
+        end
+      end
+
+      2.times { connections.each { |connection| read_from(io_manager, connection) } }
+
+      expect(frames_queued(io_manager)).to eq(connections.zip(frames).map { |connection, frame| [:frame, connection, frame] })
+      expect(buffers.uniq(&:object_id).size).to eq(1)
     end
 
     it "hands no frame to the workers for a connection closed since it was read" do
@@ -1392,6 +1500,59 @@ describe "NonblockingServer" do
       expect(Timeout.timeout(2) { client.read }).to eq("")
     ensure
       2.times { @release << true }
+    end
+
+    it "closes the connections waiting for a request before the running request replies" do
+      busy = connect
+      busy.write(frame("hold"))
+      Timeout.timeout(2) { @held.pop }
+      idle = Array.new(2) do
+        connect.tap do |client|
+          client.write(frame("ping"))
+          expect(Timeout.timeout(2) { client.read(8) }).to eq(frame("pong"))
+        end
+      end
+
+      shutdown_thread = @server.shutdown(0, false)
+      idle.each { |client| expect(Timeout.timeout(2) { client.read }).to eq("") }
+      expect(shutdown_thread).to be_alive # waiting for the held request
+
+      @release << true
+      expect(Timeout.timeout(2) { busy.read(8) }).to eq(frame("pong"))
+      expect(shutdown_thread.join(2)).to equal(shutdown_thread)
+      expect(@server_thread.join(2)).to equal(@server_thread)
+    ensure
+      @release << true
+    end
+
+    it "closes a connection once its running request replies while shutdown waits for another" do
+      connect.write(frame("hold"))
+      Timeout.timeout(2) { @held.pop }
+      client = connect
+      client.write(frame("gate"))
+      Timeout.timeout(2) { @gate_started.pop }
+
+      shutdown_thread = @server.shutdown(0, false)
+      Timeout.timeout(2) { sleep 0.01 until io_manager.instance_variable_get(:@shutdown_timeout) }
+      @gate << true
+
+      expect(Timeout.timeout(2) { client.read }).to eq(frame("pong"))
+      expect(shutdown_thread).to be_alive # waiting for the held request
+    ensure
+      @gate << true
+      @release << true
+    end
+
+    it "returns from serve when a timeout interrupts shutdown as it waits for a running request" do
+      busy = connect
+      busy.write(frame("hold"))
+      Timeout.timeout(2) { @held.pop }
+
+      expect { Timeout.timeout(0.2) { @server.shutdown } }.to raise_error(Timeout::Error)
+      expect(@server_thread.join(2)).to equal(@server_thread)
+      expect(Timeout.timeout(2) { busy.read }).to eq("") # the held request was cut off
+    ensure
+      @release << true
     end
 
     it "closes a connection it accepts while shutdown waits for a running request" do

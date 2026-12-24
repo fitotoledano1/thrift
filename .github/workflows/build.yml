@@ -913,6 +913,11 @@ jobs:
       - name: Run make check for python code
         run: make -C test/py check
 
+      # The cross-test job uses the runner with this version of Python.
+      - name: Run the tests of the cross test runner
+        if: matrix.python-version == '3.12'
+        run: python -m unittest discover -v -s test/crossrunner -t test
+
       - name: Run make precross for python
         if: matrix.python-version == '3.12'
         run: make -C test/py precross

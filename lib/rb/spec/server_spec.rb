@@ -803,6 +803,44 @@ describe "Server" do
         Timeout.timeout(2) { sleep(0.01) until @threads.list.empty? }
         expect(@log.string).to be_empty
       end
+
+      it "relays an IOError from a call that fails after the server transport is closed" do
+        entered = Queue.new
+        release = Queue.new
+        processor = double("Processor")
+        allow(processor).to receive(:process) do
+          entered << nil
+          release.pop
+          raise IOError, "processor failed"
+        end
+        server = described_class.new(processor, @server_transport, nil, @protocol_factory, 1, logger: Logger.new(@log))
+        results = Queue.new
+        in_server_threads do
+          Thread.new do
+            2.times do
+              results << server.rescuable_serve
+            rescue StandardError => e
+              results << e
+            end
+          end
+        end
+        port = Timeout.timeout(2) { @ready.pop }
+        client = TCPSocket.new("127.0.0.1", port)
+        Timeout.timeout(2) { entered.pop }
+
+        @server_transport.close
+        release << nil
+
+        error = Timeout.timeout(2) { results.pop }
+        expect(error).to be_a(IOError)
+        expect(error.message).to eq("processor failed")
+        # The worker started in its place finds the transport closed, so serve returns.
+        expect(Timeout.timeout(2) { results.pop }).to be_nil
+        Timeout.timeout(2) { sleep(0.01) until @threads.list.empty? }
+        expect(@log.string).to be_empty
+      ensure
+        client&.close
+      end
     end
   end
 
@@ -963,6 +1001,134 @@ describe "Server" do
         )
       ensure
         client&.close
+      end
+    end
+  end
+
+  describe "when a factory fails for an accepted client" do
+    # Fails for the first client, then hands out the socket itself.
+    class FailingOnceTransportFactory < Thrift::BaseTransportFactory
+      def get_transport(transport)
+        return transport if @failed
+
+        @failed = true
+        raise "transport factory bug"
+      end
+    end
+
+    # Reports each close of the buffered transports it makes.
+    class CloseReportingTransportFactory < Thrift::BufferedTransportFactory
+      def initialize(closed)
+        super()
+        @closed = closed
+      end
+
+      def get_transport(transport)
+        closed = @closed
+        super.tap do |buffered|
+          buffered.define_singleton_method(:close) do
+            closed << self
+            super()
+          end
+        end
+      end
+    end
+
+    class FailingOnceProtocolFactory < Thrift::BinaryProtocolFactory
+      def get_protocol(trans)
+        return super if @failed
+
+        @failed = true
+        raise "protocol factory bug"
+      end
+    end
+
+    before(:each) do
+      @threads = ThreadGroup.new
+      @ready = Queue.new
+      @accepted = Queue.new
+      @closed = Queue.new
+      @handled = Queue.new
+      @release = Queue.new
+      @errors = Queue.new
+      @log = StringIO.new
+      @processor = PongAfterReleaseProcessor.new(@handled, @release)
+      @server_transport = RecordingServerSocket.new(@ready, @accepted)
+    end
+
+    after(:each) do
+      until (threads = @threads.list).empty?
+        threads.each(&:kill)
+        threads.each(&:join)
+      end
+      @server_transport.close
+    end
+
+    # Serves with a +failing+ ("transport" or "protocol") factory that raises
+    # for the first client. Returns the port.
+    def start_server(server_class, failing, *args)
+      factories = if failing == "transport"
+        [FailingOnceTransportFactory.new, nil]
+      else
+        [CloseReportingTransportFactory.new(@closed), FailingOnceProtocolFactory.new]
+      end
+      server = server_class.new(@processor, @server_transport, *factories, *args, logger: Logger.new(@log))
+      previous_group = Thread.current.group
+      # Children inherit the group before their thread blocks can run.
+      @threads.add(Thread.current)
+      Thread.new do
+        server.serve
+      rescue StandardError => e
+        @errors << e
+      end
+      Timeout.timeout(2) { @ready.pop }
+    ensure
+      previous_group.add(Thread.current)
+    end
+
+    # RecordingServerSocket keeps the accepted socket, so only the server can
+    # have closed it, not the garbage collector.
+    def expect_first_client_closed(port, failing)
+      client = TCPSocket.new("127.0.0.1", port)
+      server_side = Timeout.timeout(2) { @accepted.pop }
+      expect(IO.select([client], nil, nil, 2)).not_to be_nil
+      expect(client.read_nonblock(1, exception: false)).to be_nil
+      expect(server_side).to be_closed
+      # A transport made before the failure owns the socket and closes it.
+      expect(@closed.size).to eq(failing == "protocol" ? 1 : 0)
+    ensure
+      client&.close
+    end
+
+    %w[transport protocol].each do |failing|
+      [Thrift::SimpleServer, Thrift::ThreadedServer].each do |server_class|
+        it "closes the client and ends #{server_class.name.split("::").last} with the error of its #{failing} factory" do
+          port = start_server(server_class, failing)
+
+          expect_first_client_closed(port, failing)
+
+          error = Timeout.timeout(2) { @errors.pop }
+          expect(error).to be_a(RuntimeError)
+          expect(error.message).to eq("#{failing} factory bug")
+          expect(@log.string).to be_empty
+        end
+      end
+
+      it "closes the client, logs the error of its #{failing} factory and keeps ThreadPoolServer serving" do
+        port = start_server(Thrift::ThreadPoolServer, failing, 1)
+
+        expect_first_client_closed(port, failing)
+
+        second = TCPSocket.new("127.0.0.1", port)
+        second.write("ping")
+        @release << :reply
+        expect(Timeout.timeout(2) { second.read(4) }).to eq("pong")
+        expect(@log.string.lines.grep(/ERROR/)).to contain_exactly(
+          a_string_including("Error in thread pool worker: #<RuntimeError: #{failing} factory bug>"),
+        )
+        expect(@errors).to be_empty
+      ensure
+        second&.close
       end
     end
   end
@@ -1621,9 +1787,9 @@ describe "Server" do
       when :thread_pool then Thrift::ThreadPoolServer.new(@processor, transport, nil, nil, 1, logger: logger)
       when :nonblocking
         Thrift::NonblockingServer.new(@processor, transport, nil, nil, 1, logger).tap do |server|
-          io_manager = double("IOManager", ensure_closed: nil, error: nil)
+          io_manager = double("IOManager", spawn: nil, ensure_closed: nil, error: nil)
           allow(io_manager).to receive(:add_connection) { |socket| @served << socket }
-          allow(server).to receive(:start_io_manager).and_return(io_manager)
+          allow(Thrift::NonblockingServer::IOManager).to receive(:new).and_return(io_manager)
           allow(server).to receive(:select).and_return([[transport], nil, nil])
         end
       end
@@ -1749,9 +1915,9 @@ describe "Server" do
       it "lets NonblockingServer see an IO manager failure after accept raises #{error_class}" do
         failure = RuntimeError.new("IO manager failed")
         server = build_server(:nonblocking, ScriptedServerTransport.new([error_class]))
-        io_manager = double("IOManager", ensure_closed: nil)
+        io_manager = double("IOManager", spawn: nil, ensure_closed: nil)
         allow(io_manager).to receive(:error).and_return(nil, failure)
-        allow(server).to receive(:start_io_manager).and_return(io_manager)
+        allow(Thrift::NonblockingServer::IOManager).to receive(:new).and_return(io_manager)
         allow(server).to receive(:sleep)
 
         expect { Timeout.timeout(2) { server.serve } }.to raise_error(failure)

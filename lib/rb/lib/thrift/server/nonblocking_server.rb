@@ -42,7 +42,7 @@ module Thrift
 
     def serve
       @logger.info "Starting #{self}"
-      return unless listen { @io_manager = start_io_manager }
+      return unless listen { start_io_manager }
 
       begin
         accept_clients do |socket|
@@ -65,6 +65,9 @@ module Thrift
 
     def stop(timeout)
       @lock.synchronize { @io_manager }&.shutdown(timeout)
+    ensure
+      # Also when a Timeout around shutdown ends the wait for the running
+      # calls: serve returns only once the server transport is closed.
       close_server_transport
     end
 
@@ -81,12 +84,11 @@ module Thrift
     end
 
     def start_io_manager
-      iom = IOManager.new(
+      @io_manager = IOManager.new(
         @processor, @server_transport, @transport_factory, @protocol_factory, @num_threads, @logger,
         max_frame_size: @max_frame_size,
       )
-      iom.spawn
-      iom
+      @io_manager.spawn
     end
 
     class IOManager # :nodoc:
@@ -103,6 +105,14 @@ module Thrift
         @max_frame_size = max_frame_size
         @connections = []
         @buffers = Hash.new { |h, k| h[k] = Bytes.empty_byte_buffer }
+        # The IO thread reads every connection into this string and copies the
+        # bytes to the connection's own buffer, so a read allocates no string.
+        @read_buffer = Bytes.empty_byte_buffer
+        # Connections whose last read returned :wait_writable: a TLS read that
+        # must write first, such as a reply to a key update. They are read
+        # again once they are writable, not readable, as the bytes still to
+        # be read keep them readable meanwhile.
+        @read_when_writable = {}
         # Connections with a frame that the workers have not finished. They
         # have one frame of a connection at a time, so that its replies keep
         # their order and the frames held for it are bounded.
@@ -201,7 +211,8 @@ module Thrift
             # for its frame in progress: the kernel holds what it sends, and
             # TCP flow control slows the client.
             waiting = @frames_lock.synchronize { @waiting_frames.keys }
-            rd, = select([@signal_pipes[0], *(@connections - waiting)])
+            write_blocked = @read_when_writable.keys
+            rd, wr = select([@signal_pipes[0], *(@connections - waiting - write_blocked)], write_blocked - waiting)
           rescue IOError, Errno::EBADF
             # A worker closed a connection while select waited on it. Drop it and
             # select again; an error with every connection open is not that.
@@ -213,7 +224,8 @@ module Thrift
             # taken are kept. The pipe is readable, so nothing here waits.
             break if Thread.handle_interrupt(Object => :never) { read_signals } == :shutdown
           end
-          rd.each do |fd|
+          wr.each { |fd| @read_when_writable.delete fd }
+          [*rd, *wr].each do |fd|
             read_connection fd
           rescue TransportException
             remove_connection fd
@@ -226,6 +238,7 @@ module Thrift
         # worker that takes a frame meanwhile discards it too.
         take_queued_frames.each { |fd| frame_done(fd, discarded: true) }
         @num_threads.times { @worker_queue.push [:shutdown] }
+        close_idle_connections
         join_worker_threads(@shutdown_timeout)
       ensure
         @shutdown_queue.push :shutdown
@@ -234,9 +247,10 @@ module Thrift
       def read_connection(fd)
         # Read only what has arrived: a blocking read on a TLS connection waits
         # for the rest of a record and holds up every other connection.
-        data = fd.read_nonblock(DEFAULT_BUFFER)
+        data = fd.read_nonblock(DEFAULT_BUFFER, @read_buffer)
         return end_connection(fd) if data.nil?
-        return if data.is_a?(Symbol) # :wait_readable or :wait_writable
+        @read_when_writable[fd] = true if data == :wait_writable
+        return if data.is_a?(Symbol)
         buf = @buffers[fd]
         buf << data
         # Find where the complete frames end, without copying them.
@@ -375,7 +389,7 @@ module Thrift
 
           @waiting_frames.delete fd
           @frames_in_progress.delete fd
-          if @ended_connections.key?(fd) || discarded
+          if @stopping || @ended_connections.key?(fd) || discarded
             # Closed before it is forgotten, so that a worker killed in between
             # leaves it where close_connections finds it.
             fd.close
@@ -433,10 +447,23 @@ module Thrift
         end
       end
 
+      # At shutdown, closes the connections that wait for a request, rather
+      # than once the running ones have replied. No frame starts any more, so
+      # a connection without a frame in progress gets no reply.
+      def close_idle_connections
+        @frames_lock.synchronize do
+          @connections.each do |fd|
+            fd.close unless @frames_in_progress.key?(fd)
+          rescue IOError, SystemCallError, TransportException
+          end
+        end
+      end
+
       def remove_connection(fd)
         # don't explicitly close it, a thread may still be writing to it
         @connections.delete fd
         @buffers.delete fd
+        @read_when_writable.delete fd
       end
 
       def join_worker_threads(shutdown_timeout)
