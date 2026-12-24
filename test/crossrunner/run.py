@@ -162,14 +162,15 @@ def run_test(testdir, logdir, test_dict, max_retry, async_mode=True):
             if slept > test.delay:
                 logger.warn('[{0}] slept for {1} seconds but server is not open'.format(sv.proc.pid, slept))
                 return False
-            if test.socket == 'domain':
-                if not os.path.exists(domain_socket_path(port)):
-                    logger.debug('[{0}] domain(unix) socket not available yet. slept for {1} seconds so far'.format(sv.proc.pid, slept))
-                    time.sleep(sleep_step)
-                    slept += sleep_step
+            if test.socket in ('domain', 'domain-socketactivated') \
+                    and os.path.exists(domain_socket_path(port)):
+                break
             elif test.socket == 'abstract':
                 return True
             else:
+                # Check the port for domain sockets, too. With http, the server of py
+                # listens on it even if it gets a domain socket.
+                #
                 # Create sockets every iteration because refused sockets cannot be
                 # reused on some systems.
                 sock4 = socket.socket()
@@ -177,18 +178,18 @@ def run_test(testdir, logdir, test_dict, max_retry, async_mode=True):
                 try:
                     if sock4.connect_ex(('127.0.0.1', port)) == 0 \
                             or sock6.connect_ex(('::1', port)) == 0:
-                        return True
-                    if sv.proc.poll() is not None:
-                        logger.warn('[{0}] server process is exited'.format(sv.proc.pid))
-                        return False
-                    logger.debug('[{0}] socket not available yet. slept for {1} seconds so far'.format(sv.proc.pid, slept))
-                    time.sleep(sleep_step)
-                    slept += sleep_step
+                        break
                 finally:
                     sock4.close()
                     sock6.close()
-            logger.debug('[{0}] server ready - waited for {1} seconds'.format(sv.proc.pid, slept))
-            return True
+            if sv.proc.poll() is not None:
+                logger.warn('[{0}] server process is exited'.format(sv.proc.pid))
+                return False
+            logger.debug('[{0}] socket not available yet. slept for {1} seconds so far'.format(sv.proc.pid, slept))
+            time.sleep(sleep_step)
+            slept += sleep_step
+        logger.debug('[{0}] server ready - waited for {1} seconds'.format(sv.proc.pid, slept))
+        return True
 
     try:
         max_bind_retry = 3
@@ -295,7 +296,7 @@ class PortAllocator(object):
         return port if ok else self._get_tcp_port()
 
     def _get_domain_port(self):
-        port = random.randint(1024, 65536)
+        port = random.randint(1024, 65535)
         self._lock.acquire()
         try:
             ok = port not in self._dom_ports
