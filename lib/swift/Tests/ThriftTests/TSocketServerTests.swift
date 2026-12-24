@@ -361,8 +361,8 @@ class TSocketServerTests: XCTestCase {
     run {
       let client = try Client(port: port)
       XCTAssertEqual(try client.echo("a"), "a")
-      try client.send("echo", String(repeating: "a", count: 100))
-      XCTAssertThrowsError(try client.receive())
+      // The server can end the connection before the client has sent the whole message.
+      XCTAssertThrowsError(try client.echo(String(repeating: "a", count: 100)))
       XCTAssertEqual(try Client(port: port).echo("b"), "b")
     }
   }
