@@ -30,6 +30,9 @@ import Foundation
 /// Uses C fopen/fread/fwrite,
 /// provided by Glibc in linux and Darwin on OSX/iOS
 public class TFileTransport: TTransport {
+  /// The limits for what the protocols read from this transport.
+  public var configuration = TConfiguration()
+
   // Non-optional: since Swift 6, Glibc imports fread/fwrite/fclose with a
   // nonnull FILE* (as Darwin already did), so an optional handle no longer
   // compiles on Linux.
@@ -66,14 +69,20 @@ public class TFileTransport: TTransport {
     guard size > 0 else {
       return Data()
     }
-    var buffer = [UInt8](repeating: 0, count: size)
-    let count = buffer.withUnsafeMutableBytes {
-      fread($0.baseAddress!, 1, size, fileHandle)
+    var data = Data()
+    // The size can come from the data, so it must not decide how much memory this takes.
+    var buffer = [UInt8](repeating: 0, count: min(size, TSocketTransport.maxReadSize))
+    while data.count < size {
+      let count = fread(&buffer, 1, min(buffer.count, size - data.count), fileHandle)
+      if count == 0 {
+        break
+      }
+      data.append(contentsOf: buffer[0..<count])
     }
-    if count == 0 {
+    if data.isEmpty {
       throw TTransportError(error: .endOfFile)
     }
-    return Data(buffer[0..<count])
+    return data
   }
 
   public func write(data: Data) throws {

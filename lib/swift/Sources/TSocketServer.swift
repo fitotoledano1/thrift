@@ -31,21 +31,70 @@ public let TSocketServerClientConnectionFinished = "TSocketServerClientConnectio
 public let TSocketServerProcessorKey = "TSocketServerProcessor"
 public let TSocketServerTransportKey = "TSocketServerTransport"
 
+/// Runs `body` on a thread of its own. Returns false if the process cannot have
+/// another thread, which Foundation's Thread does not tell.
+private func startThread(_ body: @escaping () -> Void) -> Bool {
+  final class Context {
+    let body: () -> Void
+    init(_ body: @escaping () -> Void) { self.body = body }
+  }
+  let context = Unmanaged.passRetained(Context(body))
+  #if os(Linux)
+  var thread = pthread_t()
+  #else
+  var thread: pthread_t?
+  #endif
+  var attributes = pthread_attr_t()
+  pthread_attr_init(&attributes)
+  defer { pthread_attr_destroy(&attributes) }
+  pthread_attr_setdetachstate(&attributes, Int32(PTHREAD_CREATE_DETACHED))
+  let code = pthread_create(&thread, &attributes, { argument in
+    // This is an Optional on Linux, but not on Apple platforms.
+    let context = (argument as UnsafeMutableRawPointer?)!
+    Unmanaged<Context>.fromOpaque(context).takeRetainedValue().body()
+    return nil
+  }, context.toOpaque())
+  if code != 0 {
+    context.release()
+  }
+  return code == 0
+}
+
 open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processor: TProcessor> {
   var socketFileHandle: FileHandle
-  var processingQueue =  DispatchQueue(label: "TSocketServer.processing",
-                                       qos: .background,
-                                       attributes: .concurrent)
   let processor: Processor
+  /// The limits for what the server reads from its clients.
+  public let configuration: TConfiguration
+  /// The most seconds that the server waits for a client to send or to take data.
+  /// Then it ends the connection. 0, the default, sets no limit.
+  public let clientTimeout: TimeInterval
+  private let acceptQueue = DispatchQueue(label: "TSocketServer.accept")
+  private var acceptSource: DispatchSourceRead?
+  /// How many milliseconds to wait after accept has failed. It starts at 5 and
+  /// doubles up to 1000, as in the C++ library.
+  private var acceptPause: useconds_t = 0
+
+  private let lock = NSLock()
+  /// The descriptors of the connected clients. The lock guards this and isStopped.
+  private var clients = Set<Int32>()
+  private var isStopped = false
+  /// Gets a signal when the listening socket is closed.
+  private let listenerClosed = DispatchSemaphore(value: 0)
 
   public init(port: Int,
               inProtocol: InProtocol.Type,
               outProtocol: OutProtocol.Type,
-              processor: Processor) throws {
+              processor: Processor,
+              configuration: TConfiguration = TConfiguration(),
+              clientTimeout: TimeInterval = 0) throws {
     self.processor = processor
+    self.configuration = configuration
+    self.clientTimeout = clientTimeout
+    guard let port = UInt16(exactly: port) else {
+      throw TTransportError(error: .notOpen, message: "Invalid port: \(port)")
+    }
 
     // create a socket
-    var fd: Int32 = -1
     #if os(Linux)
       let sock = CFSocketCreate(kCFAllocatorDefault, PF_INET, Int32(SOCK_STREAM.rawValue), Int32(IPPROTO_TCP), 0, nil, nil)
     #else
@@ -54,10 +103,13 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     if sock != nil {
       CFSocketSetSocketFlags(sock, CFSocketGetSocketFlags(sock) & ~CFOptionFlags(kCFSocketCloseOnInvalidate))
 
-      fd = CFSocketGetNative(sock)
+      let fd = CFSocketGetNative(sock)
+      // wrap it in a file handle, which closes it if this throws
+      socketFileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+
       var yes = 1
       setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, UInt32(MemoryLayout<Int>.size))
-      let networkPort = in_port_t(UInt16(truncatingIfNeeded: port).bigEndian)
+      let networkPort = in_port_t(port.bigEndian)
       #if os(Linux)
         var addr = sockaddr_in(sin_family: sa_family_t(AF_INET),
                                sin_port: networkPort,
@@ -71,14 +123,8 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
                                sin_zero: (0, 0, 0, 0, 0, 0, 0, 0))
       #endif
 
-      let ptr = withUnsafePointer(to: &addr) {
-        return UnsafePointer<UInt8>(OpaquePointer($0))
-      }
-
-      let address = Data(bytes: ptr, count: MemoryLayout<sockaddr_in>.size)
-
-      let cfaddr = address.withUnsafeBytes {
-        CFDataCreateWithBytesNoCopy(kCFAllocatorDefault, $0.bindMemory(to: UInt8.self).baseAddress!, address.count, kCFAllocatorNull)
+      let cfaddr = withUnsafeBytes(of: &addr) {
+        CFDataCreate(kCFAllocatorDefault, $0.bindMemory(to: UInt8.self).baseAddress, $0.count)
       }
       if CFSocketSetAddress(sock, cfaddr) != CFSocketError.success { //kCFSocketSuccess {
         CFSocketInvalidate(sock)
@@ -91,23 +137,23 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       throw TTransportError(error: .notOpen, message: "Could not create socket")
     }
 
-    // wrap it in a file handle so we can get messages from it
-    socketFileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-
     // throw away our socket
     CFSocketInvalidate(sock)
     
     print("TSocketServer: Listening on TCP port \(port)")
     
-    // tell socket to listen
-    acceptConnectionInBackgroundAndNotify(handle: socketFileHandle)
+    startAccepting()
   }
 
   public init(path: String,
               inProtocol: InProtocol.Type,
               outProtocol: OutProtocol.Type,
-              processor: Processor) throws {
+              processor: Processor,
+              configuration: TConfiguration = TConfiguration(),
+              clientTimeout: TimeInterval = 0) throws {
       self.processor = processor
+      self.configuration = configuration
+      self.clientTimeout = clientTimeout
       // create a socket
       let socket = UnixSocket(path: path)
       let fd = socket.fd
@@ -120,15 +166,6 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       // wrap it in a file handle so we can get messages from it
       socketFileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 
-      // register for notifications of accepted incoming connections
-      _ = NotificationCenter.default.addObserver(forName: .NSFileHandleConnectionAccepted,
-                                                 object: nil, queue: nil) {
-          [weak self] notification in
-          guard let strongSelf = self else { return }
-          guard let clientSocket = notification.userInfo?[NSFileHandleNotificationFileHandleItem] as? FileHandle else { return }
-          strongSelf.connectionAccepted(clientSocket)
-      }
-
       let bindRes = socket.bind()
       guard bindRes == 0 else {
           print("TServerSocket: bind failed")
@@ -140,54 +177,156 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
           throw TTransportError(error: .notOpen, message: "Could not create socket")
       }
 
-      // tell socket to listen
-      acceptConnectionInBackgroundAndNotify(handle: socketFileHandle)
+      startAccepting()
 
       print("TSocketServer: Listening on unix path \(path)")
   }
   
-  private func acceptConnectionInBackgroundAndNotify(handle: FileHandle) {
-    DispatchQueue(label: "TSocketServer.connectionAccept").async {
-      let acceptedFD = accept(handle.fileDescriptor, nil, nil)
-      TSocketTransport.sendWithoutDelay(on: acceptedFD)
-      DispatchQueue.main.async {
-        self.connectionAccepted(FileHandle(fileDescriptor: acceptedFD))
+  /// Stops the server, which runs until then. It accepts no more clients, and when
+  /// this returns, its port is free again. A client still gets the answer to a call
+  /// that the server is working on, and then its connection ends.
+  public func stop() {
+    let isRunning: Bool = lock.withLock {
+      defer { isStopped = true }
+      // The next read finds the end of the connection.
+      clients.forEach { shutdown($0, Int32(SHUT_RD)) }
+      return !isStopped
+    }
+    if isRunning {
+      acceptSource?.cancel()
+      listenerClosed.wait()
+    }
+  }
+
+  /// Accepts a client whenever one is waiting.
+  private func startAccepting() {
+    let listener = socketFileHandle.fileDescriptor
+    _ = fcntl(listener, F_SETFL, fcntl(listener, F_GETFL) | O_NONBLOCK)
+    let source = DispatchSource.makeReadSource(fileDescriptor: listener, queue: acceptQueue)
+    // These keep the server alive until it is stopped.
+    source.setEventHandler { self.acceptClient(from: listener) }
+    source.setCancelHandler {
+      self.close(self.socketFileHandle)
+      self.listenerClosed.signal()
+    }
+    source.resume()
+    acceptSource = source
+  }
+
+  private func acceptClient(from listener: Int32) {
+    let client = accept(listener, nil, nil)
+    guard client >= 0 else {
+      return acceptFailed(errno)
+    }
+    acceptPause = 0
+    // On Apple platforms, the client's socket takes O_NONBLOCK from the listening one.
+    _ = fcntl(client, F_SETFL, fcntl(client, F_GETFL) & ~O_NONBLOCK)
+    TSocketTransport.sendWithoutDelay(on: client)
+    TSocketTransport.setTimeout(clientTimeout, on: client)
+    connectionAccepted(FileHandle(fileDescriptor: client, closeOnDealloc: false))
+  }
+
+  private func acceptFailed(_ code: Int32) {
+    switch code {
+    case EAGAIN, EINTR, ECONNABORTED, EPROTO:
+      // The client has left before it was accepted. Others can follow.
+      break
+    default:
+      // The process is out of descriptors or memory, for example. The client goes on
+      // waiting, so without a pause the server would try again all the time.
+      if acceptPause == 0 {
+        print("TSocketServer: Could not accept a client: \(String(cString: strerror(code)))")
       }
+      acceptPause = min(max(acceptPause * 2, 5), 1000)
+      usleep(acceptPause * 1000)
     }
   }
-  
+
   func connectionAccepted(_ clientSocket: FileHandle) {
-    // Now that we have a client connected, handle the request on queue
-    processingQueue.async {
-      self.handleClientConnection(clientSocket)
+    let descriptor = clientSocket.fileDescriptor
+    lock.withLock { _ = clients.insert(descriptor) }
+    // A thread of its own, as in the TThreadedServer of the other languages: a client keeps it
+    // until it leaves, and dispatch has a limited number of threads.
+    if !startThread({ self.handleClientConnection(clientSocket, descriptor) }) {
+      print("TSocketServer: Could not start a thread for a client")
+      lock.withLock { _ = clients.remove(descriptor) }
+      close(clientSocket)
     }
-
-    // continue accepting connections
-    acceptConnectionInBackgroundAndNotify(handle: socketFileHandle)
   }
 
+  /// The transport for a client. The server closes `fileHandle` once it is done with the client,
+  /// unless this returns a TSocketTransport with the descriptor of `fileHandle`, which closes that
+  /// itself, or a TFramedTransport around one. Any other transport that closes its descriptor needs
+  /// one of its own: `dup(fileHandle.fileDescriptor)`.
   open func createTransport(fileHandle: FileHandle) -> TTransport {
-    return TFileHandleTransport(fileHandle: fileHandle)
+    let transport = TFileHandleTransport(fileHandle: fileHandle)
+    transport.configuration = configuration
+    return transport
   }
 
-  func handleClientConnection(_ clientSocket: FileHandle) {
+  private func closes(_ transport: TTransport, _ descriptor: Int32) -> Bool {
+    if let framed = transport as? TFramedTransport {
+      return closes(framed.transport, descriptor)
+    }
+    return (transport as? TSocketTransport)?.socketDescriptor == descriptor
+  }
+
+  private func handleClientConnection(_ clientSocket: FileHandle, _ descriptor: Int32) {
     let transport = createTransport(fileHandle: clientSocket)
+    // A transport that closes its descriptor does so as soon as it fails, and then the next client
+    // can get the number. For stop(), the server has a descriptor of its own in this case.
+    let ownSocket = closes(transport, descriptor)
+      ? FileHandle(fileDescriptor: dup(descriptor), closeOnDealloc: false) : clientSocket
+    let ownDescriptor = ownSocket.fileDescriptor
+    lock.withLock {
+      clients.remove(descriptor)
+      clients.insert(ownDescriptor)
+    }
     let inProtocol = InProtocol(on: transport)
     let outProtocol = OutProtocol(on: transport)
 
     do {
-      while true {
+      while lock.withLock({ !isStopped }) {
         try processor.process(on: inProtocol, outProtocol: outProtocol)
       }
     } catch let error {
-      print("Error processing request: \(error)")
+      if !isEndOfConnection(error, ownDescriptor) {
+        print("Error processing request: \(error)")
+      }
     }
+    lock.withLock { _ = clients.remove(ownDescriptor) }
+    try? transport.close()
+    close(ownSocket)
     DispatchQueue.main.async {
       NotificationCenter.default
         .post(name: Notification.Name(rawValue: TSocketServerClientConnectionFinished),
               object: nil,
               userInfo: [TSocketServerProcessorKey: self.processor,
                          TSocketServerTransportKey: transport])
+    }
+  }
+
+  /// Whether `error` only means that the client has left, or stop() was called.
+  private func isEndOfConnection(_ error: Error, _ descriptor: Int32) -> Bool {
+    // The protocols pass an error of the transport on as an unknown one.
+    if let error = error as? TProtocolError {
+      guard case .unknown = error.error else {
+        return false
+      }
+    } else if !(error is TTransportError) {
+      return false
+    }
+    var byte: UInt8 = 0
+    return recv(descriptor, &byte, 1, Int32(MSG_PEEK) | Int32(MSG_DONTWAIT)) == 0
+  }
+
+  /// Closes `socket` even if the program still has a reference to it.
+  private func close(_ socket: FileHandle) {
+    if #available(macOS 10.15.4, iOS 13.4, watchOS 6.2, tvOS 13.4, *) {
+      // closeFile() has no way to report an error.
+      try? socket.close()
+    } else {
+      socket.closeFile()
     }
   }
 }

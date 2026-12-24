@@ -25,6 +25,8 @@ public struct TBinaryProtocolVersion {
 }
 
 public class TBinaryProtocol: TProtocol {
+  /// The longest method name to read from a message without a version, or 0. For the size of
+  /// messages, see `TConfiguration.maxMessageSize`.
   public var messageSizeLimit: UInt32  = 0
   
   public var transport: TTransport
@@ -36,6 +38,7 @@ public class TBinaryProtocol: TProtocol {
 
   private var strictRead: Bool
   private var strictWrite: Bool
+  private var budget = TMessageBudget()
   
   var currentMessageName: String?
   var currentFieldName: String?
@@ -53,22 +56,51 @@ public class TBinaryProtocol: TProtocol {
     self.strictRead = TBinaryProtocol.strictRead
   }
   
-  func readStringBody(_ size: Int) throws -> String {
-    
+  private func readBytes(_ size: Int) throws -> Data {
+    budget.beginValue(in: self)
+    try budget.take(size, in: self)
     var data = Data()
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport read failed")) {
-      data = try self.transport.readAll(size: size)
+    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
+      data = try self.transport.readPieces(size: size)
     }
-    
-    return String(data: data, encoding: String.Encoding.utf8) ?? ""
+    return data
+  }
+
+  /// Reads the size of a string or a binary.
+  private func readSize() throws -> Int {
+    let size: Int32 = try read()
+    if size < 0 {
+      throw TProtocolError(error: .negativeSize, message: "Negative size")
+    }
+    try budget.checkSize(Int64(size), in: self)
+    return Int(size)
+  }
+
+  func readStringBody(_ size: Int) throws -> String {
+    guard let str = String(utf8: try readBytes(size)) else {
+      throw TProtocolError(error: .invalidData, message: "Couldn't encode UTF-8 from data read")
+    }
+    return str
   }
   
+  /// The fewest bytes that a value of a type takes.
+  private func minimumSize(of type: TType) -> Int {
+    switch type {
+    case .stop, .void, .bool, .i8, .struct: return 1
+    case .i16: return 2
+    case .i32, .string, .map, .set, .list: return 4
+    case .i64, .double: return 8
+    case .uuid: return 16
+    }
+  }
+
   /// Mark: - TProtocol
   
   public func readMessageBegin() throws -> (String, TMessageType, Int32) {
+    budget.beginMessage(in: self)
     let size: Int32 = try read()
-    var messageName = ""
-    var type = TMessageType.exception
+    let messageName: String
+    let rawType: Int32
     
     if size < 0 {
       let version = size & TBinaryProtocolVersion.versionMask
@@ -76,7 +108,7 @@ public class TBinaryProtocol: TProtocol {
         throw TProtocolError(error: .badVersion(expected: "\(TBinaryProtocolVersion.version1)",
                                                 got: "\(version)"))
       }
-      type = TMessageType(rawValue: Int32(size) & 0x00FF) ?? type
+      rawType = size & 0x00FF
       messageName = try read()
     } else {
       if strictRead {
@@ -84,23 +116,30 @@ public class TBinaryProtocol: TProtocol {
         throw TProtocolError(error: .invalidData,
                              message: errorMessage)
       }
-      if messageSizeLimit > 0 && size > Int32(messageSizeLimit) {
+      if messageSizeLimit > 0 && size > messageSizeLimit {
         throw TProtocolError(error: .sizeLimit(limit: Int(messageSizeLimit), got: Int(size)))
       }
       
+      try budget.checkSize(Int64(size), in: self)
       messageName = try readStringBody(Int(size))
-      type = TMessageType(rawValue: Int32(try read() as UInt8)) ?? type
+      rawType = Int32(try read() as UInt8)
     }
+    guard let type = TMessageType(rawValue: rawType) else {
+      throw TProtocolError(error: .invalidData, message: "Unknown message type: \(rawType)")
+    }
+    
+    try messageName.checkCombiningMarks()
     
     let seqID: Int32 = try read()
     return (messageName, type, seqID)
   }
   
   public func readMessageEnd() throws {
-    return
+    budget.endMessage()
   }
   
   public func readStructBegin() throws -> String {
+    budget.beginStruct(in: self)
     return ""
   }
   
@@ -110,7 +149,10 @@ public class TBinaryProtocol: TProtocol {
   
   public func readFieldBegin() throws -> (String, TType, Int32) {
     
-    let fieldType = TType(rawValue: Int32(try read() as UInt8)) ?? TType.stop
+    let raw = Int32(try read() as UInt8)
+    guard let fieldType = TType(rawValue: raw) else {
+      throw TProtocolError(error: .invalidData, message: "Unknown field type: \(raw)")
+    }
     var fieldID: Int32 = 0
     
     if fieldType != .stop {
@@ -138,6 +180,8 @@ public class TBinaryProtocol: TProtocol {
     if size < 0 {
       throw TProtocolError(error: .negativeSize, message: "Negative size")
     }
+    let entrySize = minimumSize(of: keyType) + minimumSize(of: valueType)
+    try budget.checkContainer(size, elementSize: entrySize, in: self)
     return (keyType, valueType, size)
   }
   
@@ -155,6 +199,7 @@ public class TBinaryProtocol: TProtocol {
     if size < 0 {
       throw TProtocolError(error: .negativeSize, message: "Negative size")
     }
+    try budget.checkContainer(size, elementSize: minimumSize(of: elementType), in: self)
     return (elementType, size)
   }
   
@@ -171,6 +216,7 @@ public class TBinaryProtocol: TProtocol {
     if size < 0 {
       throw TProtocolError(error: .negativeSize, message: "Negative size")
     }
+    try budget.checkContainer(size, elementSize: minimumSize(of: elementType), in: self)
     return (elementType, size)
   }
   
@@ -179,11 +225,7 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func read() throws -> String {
-    let data: Data = try read()
-    guard let str = String.init(data: data, encoding: .utf8) else {
-      throw TProtocolError(error: .invalidData, message: "Couldn't encode UTF-8 from data read")
-    }
-    return str
+    return try readStringBody(try readSize())
   }
   
   public func read() throws -> Bool {
@@ -191,38 +233,26 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func read() throws -> UInt8 {
-    var buff = Data()
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      buff = try self.transport.readAll(size: 1)
-    }
+    let buff = try readBytes(1)
     return buff[0]
   }
   
   public func read() throws -> Int8 {
-    var buff = Data()
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      buff = try self.transport.readAll(size: 1)
-    }
+    let buff = try readBytes(1)
     return buff.withUnsafeBytes { pntr in
       return pntr.load(as: Int8.self)
     }
   }
   
   public func read() throws -> Int16 {
-    var buff = Data()
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      buff = try self.transport.readAll(size: 2)
-    }
+    let buff = try readBytes(2)
     var ret = Int16(buff[0] & 0xff) << 8
     ret |=    Int16(buff[1] & 0xff)
     return ret
   }
   
   public func read() throws -> Int32 {
-    var buff = Data()
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      buff = try self.transport.readAll(size: 4)
-    }
+    let buff = try readBytes(4)
     var ret = Int32(buff[0] & 0xff) << 24
     ret |=    Int32(buff[1] & 0xff) << 16
     ret |=    Int32(buff[2] & 0xff) << 8
@@ -232,10 +262,7 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func read() throws -> Int64 {
-    var buff = Data()
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      buff = try self.transport.readAll(size: 8)
-    }
+    let buff = try readBytes(8)
     var ret = Int64(buff[0] & 0xff) << 56
     ret |=    Int64(buff[1] & 0xff) << 48
     ret |=    Int64(buff[2] & 0xff) << 40
@@ -254,20 +281,11 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func read() throws -> Data {
-    let size = Int(try read() as Int32)
-    if size < 0 {
-      throw TProtocolError(error: .negativeSize, message: "Negative size")
-    }
-    var data = Data()
-    try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
-      data = try self.transport.readAll(size: size)
-    }
-
-    return data
+    return try readBytes(try readSize())
   }
   
   public func read() throws -> UUID {
-    return try UUID(thriftBytes: try self.transport.readAll(size: 16))
+    return try UUID(thriftBytes: try readBytes(16))
   }
   
   // Write methods

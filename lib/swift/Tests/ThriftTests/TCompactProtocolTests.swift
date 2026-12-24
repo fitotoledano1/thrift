@@ -106,6 +106,35 @@ class TCompactProtocolTests: XCTestCase {
     XCTAssertEqual(value, readVal, "Error with Double, expected \(value) but read \(readVal)")
   }
 
+  func testReadsSlicesOfALargerBuffer() throws {
+    let id = UUID()
+    try proto.write(Int8(-5))
+    try proto.write(UInt8(200))
+    try proto.write(Int64.min)
+    try proto.write("text")
+    try proto.write(id)
+    let backing = Data([9, 9, 9]) + transport.writeBuffer
+
+    let sliced = TCompactProtocol(on: SliceTransport(backing: backing, offset: 3))
+    XCTAssertEqual(try sliced.read() as Int8, -5)
+    XCTAssertEqual(try sliced.read() as UInt8, 200)
+    XCTAssertEqual(try sliced.read() as Int64, .min)
+    XCTAssertEqual(try sliced.read() as String, "text")
+    XCTAssertEqual(try sliced.read() as UUID, id)
+  }
+
+  func testTextThatIsNotUtf8IsRejected() {
+    for bytes: [UInt8] in [[2, 0xC3, 0x28], [0x82, 0x21, 7, 2, 0xC3, 0x28]] {
+      transport.reset(readBuffer: Data(bytes))
+      XCTAssertThrowsError(try bytes.count == 3 ? proto.read() as String
+                                                : proto.readMessageBegin().0) { error in
+        guard case .invalidData? = (error as? TProtocolError)?.error else {
+          return XCTFail("\(error)")
+        }
+      }
+    }
+  }
+
   func testFieldIdsRoundTrip() throws {
     // Field ids are i16: ids above 255, negative ids (implicit field ids) and
     // ids that go down rather than up must all round-trip.
@@ -340,7 +369,7 @@ class TCompactProtocolTests: XCTestCase {
 
 /// Returns slices of one buffer, so the bytes it hands out keep their offset,
 /// and alignment, within that buffer.
-private final class SliceTransport: TTransport {
+final class SliceTransport: TTransport {
   private let backing: Data
   private var position: Int
 

@@ -22,7 +22,6 @@ import Foundation
 public class TFramedTransport: TTransport {
   public static let headerSize    = 4
   public static let initFrameSize = 1024
-  private static let defaultMaxLength = 16384000
 
   public var transport: TTransport
   private var writeBuffer = Data()
@@ -34,8 +33,10 @@ public class TFramedTransport: TTransport {
     set { ownConfiguration = newValue }
   }
 
-  private var maxSize     = TFramedTransport.defaultMaxLength
-  private var remainingBytes = 0
+  /// The largest frame to read, instead of `configuration.maxFrameSize`
+  private let maxSize: Int?
+  /// What is left of the current frame
+  private(set) var remainingBytes = 0
 
 
   public init(transport: TTransport, maxSize: Int) {
@@ -43,13 +44,26 @@ public class TFramedTransport: TTransport {
     self.maxSize = maxSize
   }
 
-  public convenience init(transport: TTransport) {
-    self.init(transport: transport, maxSize: TFramedTransport.defaultMaxLength)
+  public init(transport: TTransport) {
+    self.transport = transport
+    self.maxSize = nil
   }
 
   func readHeader() throws {
     let read = try transport.readAll(size: TFramedTransport.headerSize)
-    remainingBytes = Int(decodeFrameSize(data: read))
+    let size = Int32(bitPattern: decodeFrameSize(data: Data(read)))
+    if size < 0 {
+        try close()
+        throw TTransportError(error: .negativeSize,
+                              message:  "Read a negative frame size (\(size))!")
+    }
+
+    let limit = min(maxSize ?? configuration.maxFrameSize, configuration.maxMessageSize)
+    if size > limit {
+        try close()
+        throw TTransportError(error: .sizeLimit(limit: limit, got: Int(size)))
+    }
+    remainingBytes = Int(size)
   }
 
   /// Mark: - TTransport
@@ -59,20 +73,7 @@ public class TFramedTransport: TTransport {
         try readHeader()
     }
 
-    let toRead = min(size, remainingBytes)
-
-    if toRead < 0 {
-        try close()
-        throw TTransportError(error: .negativeSize,
-                              message:  "Read a negative frame size (\(toRead))!")
-    }
-
-    if toRead > maxSize {
-        try close()
-        throw TTransportError(error: .sizeLimit(limit: maxSize, got: toRead))
-    }
-
-    let data = try transport.readAll(size: toRead)
+    let data = try transport.readAll(size: min(size, remainingBytes))
     remainingBytes -= data.count
     return data
   }

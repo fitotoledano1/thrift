@@ -153,10 +153,19 @@ public struct TSet<Element : TSerializable & Hashable> : SetAlgebra, Hashable, C
                            extendedError: .unexpectedType(type: elementType))
     }
     var set = TSet()
+    var elementsWithNaN = [Int: Element]()
     for _ in 0..<size {
       let element = try Element.read(from: proto)
-      set.storage.insert(element)
+      if Element.self == String.self {
+        try (element as? String)?.checkCombiningMarks()
+      }
+      if let key = element.nanKey {
+        elementsWithNaN[key] = element
+      } else {
+        set.storage.insert(element)
+      }
     }
+    set.storage.formUnion(elementsWithNaN.values)
     try proto.readSetEnd()
     return set
   }
@@ -181,5 +190,6 @@ extension TSet: CustomStringConvertible, CustomDebugStringConvertible {
 }
 
 public func ==<Element>(lhs: TSet<Element>, rhs: TSet<Element>) -> Bool {
-  return lhs.storage == rhs.storage
+  // A Set equals itself even if it holds a NaN. Compare the elements, as TList does.
+  return lhs.count == rhs.count && lhs.storage.allSatisfy { rhs.storage.contains($0) }
 }

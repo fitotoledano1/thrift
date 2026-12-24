@@ -140,9 +140,20 @@ public struct TMap<Key : TSerializable & Hashable, Value : TSerializable & Hasha
     }
 
     var map = TMap()
+    var entriesWithNaN = [Int: (key: Key, value: Value)]()
     for _ in 0..<size {
       let key = try Key.read(from: proto)
+      if Key.self == String.self {
+        try (key as? String)?.checkCombiningMarks()
+      }
       let value = try Value.read(from: proto)
+      if let nanKey = key.nanKey {
+        entriesWithNaN[nanKey] = (key, value)
+      } else {
+        map.storage[key] = value
+      }
+    }
+    for (key, value) in entriesWithNaN.values {
       map.storage[key] = value
     }
     try proto.readMapEnd()
@@ -180,5 +191,6 @@ public func ==<Key, Value>(lhs: TMap<Key,Value>, rhs: TMap<Key, Value>) -> Bool 
   if lhs.count != rhs.count {
     return false
   }
-  return lhs.storage == rhs.storage
+  // A Dictionary equals itself even if it holds a NaN. Compare the entries, as TList does.
+  return lhs.storage.allSatisfy { rhs.storage[$0.key] == $0.value }
 }

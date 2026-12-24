@@ -42,6 +42,36 @@ extension TSerializable {
   public var thriftType: TType { return Self.thriftType }
 }
 
+extension Hashable {
+  /// Tells apart the values that hold a NaN, and is nil for all others. Such a value does not
+  /// equal even itself, so a Set or a Dictionary would keep every one that is read, and compare
+  /// each with all before it. TSet and TMap keep one of those that have the same key here.
+  var nanKey: Int? {
+    if self == self {
+      return nil
+    }
+    return self is Double ? 0 : hashValue
+  }
+}
+
+extension String {
+  /// Throws if this string has a long run of combining marks. The standard library sorts each run
+  /// when it hashes a string. Text has a few marks in a row at most.
+  func checkCombiningMarks() throws {
+    guard utf8.count > 4096 else { return }
+    var run = 0
+    for scalar in unicodeScalars {
+      let isMark = scalar.value >= 0x300
+        && scalar.properties.canonicalCombiningClass != .notReordered
+      run = isMark ? run + 1 : 0
+      if run > 1024 {
+        throw TProtocolError(error: .invalidData,
+                             message: "Too many combining marks in a key, an element or a name")
+      }
+    }
+  }
+}
+
 /// Default read/write for primitive Thrift types:
 /// Bool, Int8 (byte), Int16, Int32, Int64, Double, String
 

@@ -39,19 +39,42 @@ fileprivate extension RunLoopMode {
 private struct Sys {
   #if os(Linux)
   static let read = Glibc.read
-  static let write = Glibc.write
   static let close = Glibc.close
+  static let connect = Glibc.connect
+
+  /// Glibc.write, but once the peer has closed the connection it only fails with
+  /// EPIPE. The original also raises SIGPIPE then, which ends the process.
+  static func write(_ descriptor: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
+    let sent = Glibc.send(descriptor, bytes, count, Int32(MSG_NOSIGNAL))
+    // A file handle can be a file or a pipe as well.
+    return sent < 0 && errno == ENOTSOCK ? Glibc.write(descriptor, bytes, count) : sent
+  }
   #else
   static let read = Darwin.read
-  static let write = Darwin.write
   static let close = Darwin.close
+  static let connect = Darwin.connect
+
+  /// Darwin.write without the SIGPIPE, like the Linux version. The option is set
+  /// for each write because the descriptor can come from anywhere, for example
+  /// from a FileHandle. A file or a pipe does not have it.
+  static func write(_ descriptor: Int32, _ bytes: UnsafeRawPointer, _ count: Int) -> Int {
+    var on: Int32 = 1
+    let size = socklen_t(MemoryLayout<Int32>.size)
+    if setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &on, size) != 0 && errno == EINVAL {
+      // The connection is closed in both directions, and the option refused.
+      errno = EPIPE
+      return -1
+    }
+    return Darwin.write(descriptor, bytes, count)
+  }
   #endif
 }
 
 extension in_addr {
   public init?(hostent: hostent?) {
-    guard let host = hostent, host.h_addr_list != nil, host.h_addr_list.pointee != nil else {
-      return nil
+    guard let host = hostent, host.h_addr_list != nil, host.h_addr_list.pointee != nil,
+      host.h_length == MemoryLayout<in_addr>.size else {
+        return nil
     }
     self.init()
     memcpy(&self, host.h_addr_list.pointee!, Int(host.h_length))
@@ -66,58 +89,62 @@ extension in_addr {
   /// currently CF[Read|Write]Stream's can't cast to [Input|Output]Streams which breaks things
 #else
 extension Stream.PropertyKey {
-  static let SSLPeerTrust = Stream.PropertyKey(kCFStreamPropertySSLPeerTrust as String)
+  static let SSLContext = Stream.PropertyKey(kCFStreamPropertySSLContext as String)
 }
 
 /// TCFSocketTransport, uses CFSockets and (NS)Stream's
 public class TCFSocketTransport: TStreamTransport {
-    public init?(hostname: String, port: Int, secure: Bool = false) {
-    
-    var inputStream: InputStream
-    var outputStream: OutputStream
-    
-    var readStream:  Unmanaged<CFReadStream>?
-    var writeStream:  Unmanaged<CFWriteStream>?
-    CFStreamCreatePairWithSocketToHost(kCFAllocatorDefault,
-                                       hostname as CFString,
-                                       UInt32(port),
-                                       &readStream,
-                                       &writeStream)
-    
-    if let readStream = readStream?.takeRetainedValue(),
-      let writeStream = writeStream?.takeRetainedValue() {
-        CFReadStreamSetProperty(readStream, .shouldCloseNativeSocket, kCFBooleanTrue)
-        CFWriteStreamSetProperty(writeStream, .shouldCloseNativeSocket, kCFBooleanTrue)
-      
-        if secure {
-            CFReadStreamSetProperty(readStream, .socketSecurityLevel, StreamSocketSecurityLevel.negotiatedSSL.rawValue as CFString)
-            CFWriteStreamSetProperty(writeStream, .socketSecurityLevel, StreamSocketSecurityLevel.negotiatedSSL.rawValue as CFString)
-        }
-
-      inputStream = readStream as InputStream
-      inputStream.schedule(in: .current, forMode: .default)
-      inputStream.open()
-      
-      outputStream = writeStream as OutputStream
-      outputStream.schedule(in: .current, forMode: .default)
-      outputStream.open()
-      
-    } else {
-      
-      if readStream != nil {
-        readStream?.release()
-      }
-      if writeStream != nil {
-        writeStream?.release()
-      }
-      super.init(inputStream: nil, outputStream: nil)
+  /// - parameter secure: whether to use TLS, see `openStreams`
+  public init?(hostname: String, port: Int, secure: Bool = false) {
+    let streams = TCFSocketTransport.openStreams(hostname: hostname, port: port, secure: secure)
+    super.init(inputStream: streams?.input, outputStream: streams?.output)
+    guard streams != nil else {
       return nil
     }
-    
-    super.init(inputStream: inputStream, outputStream: outputStream)
-    
+
+    // Without a delegate, a read or a write waits forever once the connection fails.
     self.input?.delegate = self
     self.output?.delegate = self
+  }
+
+  /// Opens a pair of streams to `hostname`. Once they have a delegate, the first read
+  /// or write reports a connection that fails.
+  ///
+  /// - parameter secure: whether to use TLS. It then takes version 1.2, the latest
+  ///                     that these streams support, and a server whose certificate
+  ///                     the system trusts for `hostname`.
+  static func openStreams(hostname: String, port: Int,
+                          secure: Bool) -> (input: InputStream, output: OutputStream)? {
+    guard let port = UInt16(exactly: port) else {
+      return nil
+    }
+    var readStream: Unmanaged<CFReadStream>?
+    var writeStream: Unmanaged<CFWriteStream>?
+    CFStreamCreatePairWithSocketToHost(kCFAllocatorDefault, hostname as CFString, UInt32(port),
+                                       &readStream, &writeStream)
+    guard let input = readStream?.takeRetainedValue() as InputStream?,
+      let output = writeStream?.takeRetainedValue() as OutputStream? else {
+        return nil
+    }
+    CFReadStreamSetProperty(input, .shouldCloseNativeSocket, kCFBooleanTrue)
+    CFWriteStreamSetProperty(output, .shouldCloseNativeSocket, kCFBooleanTrue)
+
+    if secure {
+      let level = StreamSocketSecurityLevel.negotiatedSSL.rawValue
+      // Both streams share the context.
+      guard input.setProperty(level, forKey: .socketSecurityLevelKey),
+        output.setProperty(level, forKey: .socketSecurityLevelKey),
+        let context = output.property(forKey: .SSLContext),
+        SSLSetProtocolVersionMin(context as! SSLContext, .tlsProtocol12) == errSecSuccess else {
+          return nil
+      }
+    }
+
+    input.schedule(in: .current, forMode: .default)
+    input.open()
+    output.schedule(in: .current, forMode: .default)
+    output.open()
+    return (input, output)
   }
 }
 
@@ -127,10 +154,26 @@ extension TCFSocketTransport: StreamDelegate { }
 
 /// TSocketTransport, posix sockets over IPv4 or IPv6, or Unix domain sockets
 public class TSocketTransport : TTransport {
+  /// The most bytes that a read asks the system for at once. A caller that needs
+  /// more reads on, so the size that a peer declares for a value takes no memory
+  /// before the data arrives.
+  static let maxReadSize = 16384
+
+  /// The socket, or -1 once the transport is closed.
   public var socketDescriptor: Int32
-  
-  
-  
+
+  /// The limits for what the protocols read from this transport.
+  public var configuration = TConfiguration()
+
+  /// The most seconds that a read or a write waits for the peer. After that it
+  /// throws timedOut and closes the transport: the answer may still come, and the
+  /// next call would take it for its own. 0, the default, sets no limit.
+  public var timeout: TimeInterval = 0 {
+    didSet {
+      TSocketTransport.setTimeout(timeout, on: socketDescriptor)
+    }
+  }
+
   /// Initialize from an already set up socketDescriptor.
   /// Expects socket that's already bound/connected (i.e. from listening)
   ///
@@ -142,7 +185,14 @@ public class TSocketTransport : TTransport {
   
   /// Connects to the first address of `hostname` that accepts the
   /// connection, over IPv6 or IPv4.
-  public convenience init(hostname: String, port: Int) throws {
+  ///
+  /// - parameter connectTimeout: the most seconds to wait for each address. 0,
+  ///                             the default, leaves the limit to the system
+  public convenience init(hostname: String, port: Int,
+                          connectTimeout: TimeInterval = 0) throws {
+    guard port >= 0 && port <= 65535 else {
+      throw TTransportError(error: .notOpen, message: "Invalid port: \(port)")
+    }
     var hints = addrinfo()
     hints.ai_family = AF_UNSPEC
     #if os(Linux)
@@ -164,13 +214,12 @@ public class TSocketTransport : TTransport {
     while let address = next?.pointee, sock < 0 {
       let candidate = socket(address.ai_family, address.ai_socktype, address.ai_protocol)
       TSocketTransport.sendWithoutDelay(on: candidate)
-      if candidate >= 0 && connect(candidate, address.ai_addr, address.ai_addrlen) == 0 {
+      code = candidate >= 0
+        ? TSocketTransport.connect(candidate, address, timeout: connectTimeout) : errno
+      if code == 0 {
         sock = candidate
-      } else {
-        code = errno
-        if candidate >= 0 {
-          _ = Sys.close(candidate)
-        }
+      } else if candidate >= 0 {
+        _ = Sys.close(candidate)
       }
       next = address.ai_next
     }
@@ -183,17 +232,39 @@ public class TSocketTransport : TTransport {
     self.init(socketDescriptor: sock)
   }
 
-  public convenience init(path: String) throws {
-    let socket = UnixSocket(path: path)
-    let errno = socket.connect()
-    guard errno == 0 else {
-      throw TTransportError(error: .notOpen, message: "Error binding to socket at path: \(path). Errno: \(errno)")
+  /// Connects `descriptor` and returns 0, or the error if that fails.
+  private static func connect(_ descriptor: Int32, _ address: addrinfo,
+                              timeout: TimeInterval) -> Int32 {
+    let flags = fcntl(descriptor, F_GETFL)
+    if timeout > 0 {
+      _ = fcntl(descriptor, F_SETFL, flags | O_NONBLOCK)
     }
-    self.init(socketDescriptor: socket.fd)
+    var code = Sys.connect(descriptor, address.ai_addr, address.ai_addrlen) == 0 ? 0 : errno
+    // The connection is still being made. A signal ends only the wait for it.
+    if code == EINPROGRESS || code == EINTR {
+      code = waitForConnection(descriptor, timeout: timeout)
+    }
+    if timeout > 0 {
+      _ = fcntl(descriptor, F_SETFL, flags)
+    }
+    return code
   }
-  
-  deinit {
-    close()
+
+  private static func waitForConnection(_ descriptor: Int32, timeout: TimeInterval) -> Int32 {
+    let end = ProcessInfo.processInfo.systemUptime + timeout
+    var event = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+    var ready: Int32
+    repeat {
+      let left = (end - ProcessInfo.processInfo.systemUptime) * 1000
+      ready = poll(&event, 1, timeout > 0 ? Int32(max(0, min(left, 1e9)).rounded(.up)) : -1)
+    } while ready < 0 && errno == EINTR
+    guard ready > 0 else {
+      return ready == 0 ? ETIMEDOUT : errno
+    }
+    var code: Int32 = 0
+    var length = socklen_t(MemoryLayout<Int32>.size)
+    getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &length)
+    return code
   }
 
   /// Has TCP send what is written to `descriptor` at once, as in the C++ and Java libraries. The
@@ -205,12 +276,57 @@ public class TSocketTransport : TTransport {
                socklen_t(MemoryLayout<Int32>.size))
   }
 
+  /// Limits how long a read or a write on `descriptor` waits. 0 sets no limit.
+  static func setTimeout(_ seconds: TimeInterval, on descriptor: Int32) {
+    // A time of 0 µs would set no limit, so round up.
+    let microseconds = (max(0, min(seconds, 1e9)) * 1e6).rounded(.up)
+    var time = timeval(tv_sec: .init(microseconds / 1e6),
+                       tv_usec: .init(microseconds.truncatingRemainder(dividingBy: 1e6)))
+    let size = socklen_t(MemoryLayout<timeval>.size)
+    setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &time, size)
+    setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &time, size)
+  }
+
+  public convenience init(path: String) throws {
+    let socket = UnixSocket(path: path)
+    guard socket.fd >= 0 && socket.connect() == 0 else {
+      let reason = String(cString: strerror(errno))
+      if socket.fd >= 0 {
+        _ = Sys.close(socket.fd)
+      }
+      throw TTransportError(error: .notOpen,
+                            message: "Error connecting to socket at path: \(path) (\(reason))")
+    }
+    self.init(socketDescriptor: socket.fd)
+  }
+  
+  deinit {
+    close()
+  }
+
+  public func isOpen() throws -> Bool {
+    return socketDescriptor >= 0
+  }
+
+  /// The initializers connect the socket, so there is nothing left to do here.
+  /// A transport that was closed cannot be opened again.
+  public func open() throws {
+    try checkOpen()
+  }
+
+  private func checkOpen() throws {
+    guard socketDescriptor >= 0 else {
+      throw TTransportError(error: .notOpen, message: "The socket is closed")
+    }
+  }
+
   public func readAll(size: Int) throws -> Data {
     var out = Data()
     while out.count < size {
       // A read can return less than asked for: ask only for what is missing.
       let chunk = try self.read(size: size - out.count)
       if chunk.isEmpty {
+        close()
         throw TTransportError(error: .endOfFile)
       }
       out.append(chunk)
@@ -218,40 +334,79 @@ public class TSocketTransport : TTransport {
     return out
   }
 
+  /// Waits for data and returns what has arrived, at most `size` bytes. Returns
+  /// no data once the peer has closed the connection.
   public func read(size: Int) throws -> Data {
-    var buff = Array<UInt8>.init(repeating: 0, count: size)
+    try checkOpen()
+    guard size >= 0 else {
+      throw TTransportError(error: .negativeSize, message: "Cannot read \(size) bytes")
+    }
+    do {
+      return try TSocketTransport.read(from: socketDescriptor, size: size)
+    } catch {
+      // Without a timeout, this is a non-blocking socket that has no data yet.
+      if timeout == 0, case .timedOut? = (error as? TTransportError)?.error {
+        throw error
+      }
+      close()
+      throw error
+    }
+  }
+
+  public func write(data: Data) throws {
+    try checkOpen()
+    do {
+      try TSocketTransport.write(data, to: socketDescriptor)
+    } catch {
+      close()
+      throw error
+    }
+  }
+
+  /// Waits for data on `descriptor` and returns what has arrived, at most `size`
+  /// bytes.
+  static func read(from descriptor: Int32, size: Int) throws -> Data {
+    var buff = Array<UInt8>.init(repeating: 0, count: min(size, maxReadSize))
     var readBytes: Int
     var code: Int32
     repeat {
-      readBytes = Sys.read(socketDescriptor, &buff, size)
+      readBytes = Sys.read(descriptor, &buff, buff.count)
       code = errno
     } while readBytes < 0 && code == EINTR
     guard readBytes >= 0 else {
-      throw TSocketTransport.socketError("read", code)
+      throw error("Reading", code)
     }
     return Data(buff[0..<readBytes])
   }
 
-  public func write(data: Data) throws {
+  /// Writes all of `data` to `descriptor`.
+  static func write(_ data: Data, to descriptor: Int32) throws {
     var offset = 0
     while offset < data.count {
       let written = data.withUnsafeBytes {
-        Sys.write(socketDescriptor, $0.baseAddress! + offset, data.count - offset)
+        Sys.write(descriptor, $0.baseAddress! + offset, data.count - offset)
       }
-      let code = errno
-      if written < 0 {
+      // A write that takes nothing would go on taking nothing.
+      let code = written == 0 ? EPIPE : errno
+      if written <= 0 {
         if code == EINTR {
           continue
         }
-        throw TSocketTransport.socketError("write", code)
+        throw error("Writing", code)
       }
       offset += written
     }
   }
 
-  private static func socketError(_ operation: String, _ code: Int32) -> TTransportError {
+  private static func error(_ operation: String, _ code: Int32) -> TTransportError {
     let reason = String(cString: strerror(code))
-    return TTransportError(error: .unknown, message: "Socket \(operation) failed: \(reason)")
+    let error: TTransportError.ErrorCode
+    switch code {
+    case EPIPE, ECONNRESET, ENOTCONN, EBADF: error = .notOpen
+    case EAGAIN, ETIMEDOUT:                  error = .timedOut
+    default:                                 error = .unknown
+    }
+    return TTransportError(error: error, message: "\(operation) failed: \(reason)")
   }
   
   public func flush() throws {
@@ -259,7 +414,14 @@ public class TSocketTransport : TTransport {
   }
   
   public func close() {
-    shutdown(socketDescriptor, Int32(SHUT_RDWR))
-    _ = Sys.close(socketDescriptor)
+    guard socketDescriptor >= 0 else {
+      return
+    }
+    let descriptor = socketDescriptor
+    // Once it is closed, the number may stand for something else: forget it, so
+    // that a second close, for example in deinit, leaves that alone.
+    socketDescriptor = -1
+    shutdown(descriptor, Int32(SHUT_RDWR))
+    _ = Sys.close(descriptor)
   }
 }

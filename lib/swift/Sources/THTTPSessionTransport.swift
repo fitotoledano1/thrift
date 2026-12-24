@@ -30,7 +30,12 @@ import Dispatch
 
 public class THTTPSessionTransport: TAsyncTransport {
   public class Factory : TAsyncTransportFactory {
+    /// Is called for each response, also for one with an error status. The call
+    /// fails with the error that it throws.
     public var responseValidate: ((HTTPURLResponse?, Data?) throws -> Void)?
+
+    /// The limits that new transports get.
+    public var configuration = TConfiguration()
     
     var session: URLSession
     var url: URL
@@ -78,6 +83,10 @@ public class THTTPSessionTransport: TAsyncTransport {
     }    
   }
   
+  /// The limits for what is read from this transport. A response that is larger
+  /// than maxMessageSize ends the call with an error.
+  public var configuration: TConfiguration
+
   var factory: Factory
   var requestData = Data()
   var responseData = Data()
@@ -85,6 +94,7 @@ public class THTTPSessionTransport: TAsyncTransport {
   
   init(factory: Factory) {
     self.factory = factory
+    self.configuration = factory.configuration
   }
   
   public func readAll(size: Int) throws -> Data {
@@ -96,6 +106,9 @@ public class THTTPSessionTransport: TAsyncTransport {
   }
   
   public func read(size: Int) throws -> Data {
+    guard size >= 0 else {
+      throw TTransportError(error: .negativeSize, message: "Cannot read \(size) bytes")
+    }
     let avail = responseData.count - responseDataOffset
     let (start, stop) = (responseDataOffset, responseDataOffset + min(size, avail))
     let read = responseData.subdata(in: start..<stop)
@@ -110,19 +123,35 @@ public class THTTPSessionTransport: TAsyncTransport {
   public func flush(_ completed: @escaping (TAsyncTransport, Error?) -> Void) {
     var error: Error?
     var task: URLSessionTask?
+    var timer: DispatchSourceTimer?
+    let limit = configuration.maxMessageSize
     
     var request = URLRequest(url: factory.url)
     request.httpMethod = "POST"
     request.httpBody =  requestData
 
     requestData = Data()
+    // What is left of the last response does not answer this request.
+    responseData = Data()
+    responseDataOffset = 0
 
     do {
       task = try factory.taskWithRequest(request, completionHandler: { (data, response, taskError) in
+        timer?.cancel()
+
+        // Check the size first: the task fails when it is cancelled for that
+        let size = max(data?.count ?? 0, THTTPSessionTransport.responseSize(of: task))
+        if size > limit {
+            error = TTransportError(error: .sizeLimit(limit: limit, got: size))
+            completed(self, error)
+            return
+        }
 
         // Check if there was an error with the network
-        if taskError != nil {
-            error = TTransportError(error: .timedOut)
+        if let taskError = taskError {
+            let isTimeout = (taskError as? URLError)?.code == .timedOut
+            error = TTransportError(error: isTimeout ? .timedOut : .unknown,
+                                    message: taskError.localizedDescription)
             completed(self, error)
             return
         }
@@ -145,18 +174,13 @@ public class THTTPSessionTransport: TAsyncTransport {
           }
           
           // Allow factory to check
-          if error != nil {
-            do {
-              try self.factory.validateResponse(httpResponse, data: data)
-            } catch let validateError {
-              error = validateError
-            }
+          do {
+            try self.factory.validateResponse(httpResponse, data: data)
+          } catch let validateError {
+            error = validateError
           }
           
-          self.responseDataOffset = 0
-          if error != nil {
-            self.responseData = Data()
-          } else {
+          if error == nil {
             self.responseData = data ?? Data()
           }
           completed(self, error)
@@ -170,7 +194,29 @@ public class THTTPSessionTransport: TAsyncTransport {
     if let error = error, task == nil {
       completed(self, error)
     }
+
+    // The task collects the whole response before it calls the handler, and only
+    // a delegate of the session would see it arrive. So look at the size from time
+    // to time and end a task whose response gets too large. On Linux, a size that
+    // the server has not declared is not known before the end.
+    timer = DispatchSource.makeTimerSource()
+    timer?.setEventHandler {
+      if THTTPSessionTransport.responseSize(of: task) > limit {
+        task?.cancel()
+      }
+    }
+    timer?.schedule(deadline: .now() + .milliseconds(50), repeating: .milliseconds(50))
+    timer?.resume()
     task?.resume()
+  }
+
+  /// The size of the response, or of what has arrived of it if the server has not
+  /// given the size.
+  private static func responseSize(of task: URLSessionTask?) -> Int {
+    guard let task = task else {
+      return 0
+    }
+    return Int(clamping: max(task.countOfBytesExpectedToReceive, task.countOfBytesReceived))
   }
 
   public func flush() throws {

@@ -35,6 +35,9 @@ fileprivate extension RunLoopMode {
 #else
   // Must inherit NSObject for NSStreamDelegate conformance
   public class TStreamTransport : NSObject, TTransport {
+    /// The limits for what the protocols read from this transport.
+    public var configuration = TConfiguration()
+
     public var input: InputStream? = nil
     public var output: OutputStream? = nil
     
@@ -56,50 +59,44 @@ fileprivate extension RunLoopMode {
     }
     
     public func readAll(size: Int) throws -> Data {
-      guard let input = input else {
-        throw TTransportError(error: .unknown)
+      let data = try read(size: size)
+      guard data.count == size else {
+        throw TTransportError(error: .endOfFile)
       }
-      
-      var read = Data()
-      while read.count < size {
-        var buffer = Array<UInt8>(repeating: 0, count: size - read.count)
-        
-        let bytesRead = buffer.withUnsafeMutableBufferPointer { bufferPtr in
-          return input.read(bufferPtr.baseAddress!, maxLength: size - read.count)
-        }
-        
-        if bytesRead <= 0 {
-          throw TTransportError(error: .notOpen)
-        }
-        read.append(contentsOf: buffer[0..<bytesRead])
-      }
-      return read
+      return data
     }
-    
+
+    /// Returns `size` bytes, or what there is of them if the stream ends.
     public func read(size: Int) throws -> Data {
-      guard let input = input else {
-        throw TTransportError(error: .unknown)
+      guard size >= 0 else {
+        throw TTransportError(error: .negativeSize, message: "Cannot read \(size) bytes")
       }
-      
+      guard let input = input else {
+        throw TTransportError(error: .notOpen)
+      }
+
       var read = Data()
+      // The size can come from the peer, so it must not decide how much memory this takes.
+      var buffer = Array<UInt8>(repeating: 0, count: min(size, TSocketTransport.maxReadSize))
       while read.count < size {
-        var buffer = Array<UInt8>(repeating: 0, count: size - read.count)
-        let bytesRead = buffer.withUnsafeMutableBufferPointer {
-          input.read($0.baseAddress!, maxLength: size - read.count)
-        }
-        
-        if bytesRead <= 0 {
+        let bytesRead = input.read(&buffer, maxLength: min(buffer.count, size - read.count))
+        if bytesRead < 0 {
+          throw error(of: input)
+        } else if bytesRead == 0 {
           break
         }
-
         read.append(contentsOf: buffer[0..<bytesRead])
       }
       return read
     }
-    
+
+    private func error(of stream: Stream) -> TTransportError {
+      return TTransportError(error: .notOpen, message: stream.streamError?.localizedDescription)
+    }
+
     public func write(data: Data) throws {
       guard let output = output else {
-        throw TTransportError(error: .unknown)
+        throw TTransportError(error: .notOpen)
       }
       
       var offset = 0
@@ -109,7 +106,7 @@ fileprivate extension RunLoopMode {
                        maxLength: data.count - offset)
         }
         if bytesWritten == -1 {
-          throw TTransportError(error: .notOpen)
+          throw error(of: output)
         } else if bytesWritten == 0 {
           throw TTransportError(error: .endOfFile)
         }
@@ -120,6 +117,10 @@ fileprivate extension RunLoopMode {
     
     public func flush() throws {
       return
+    }
+    
+    public func isOpen() throws -> Bool {
+      return input != nil || output != nil
     }
     
     public func close() {

@@ -56,6 +56,31 @@ class TFileTransportTests: XCTestCase {
     XCTAssertEqual(try reader.read(size: 10), Data([1, 2, 3]))
   }
 
+  func testReadUsesMemoryOnlyForWhatIsThere() throws {
+    try Data([1, 2, 3]).write(to: URL(fileURLWithPath: path))
+    let reader = try TFileTransport(filename: path)
+    let before = peakMemory()
+    XCTAssertEqual(try reader.read(size: Int(Int32.max)), Data([1, 2, 3]))
+    XCTAssertLessThan(peakMemory() - before, 100 << 20)
+  }
+
+  func testReadsMoreThanOnePiece() throws {
+    let payload = Data((0..<100_000).map { UInt8($0 % 251) })
+    try payload.write(to: URL(fileURLWithPath: path))
+    XCTAssertEqual(try TFileTransport(filename: path).read(size: payload.count), payload)
+    XCTAssertEqual(try TFileTransport(filename: path).readAll(size: payload.count), payload)
+    XCTAssertThrowsError(try TFileTransport(filename: path).readAll(size: payload.count + 1)) {
+      assertCode(of: $0, is: .endOfFile)
+    }
+  }
+
+  func testConfigurationCanBeSet() throws {
+    let transport = try TFileTransport(filename: path)
+    XCTAssertEqual(transport.configuration.maxMessageSize, TConfiguration.defaultMaxMessageSize)
+    transport.configuration.maxMessageSize = 5
+    XCTAssertEqual(TBinaryProtocol(on: transport).transport.configuration.maxMessageSize, 5)
+  }
+
   func testOpeningAMissingFileThrows() {
     try? FileManager.default.removeItem(atPath: path)
     XCTAssertThrowsError(try TFileTransport(filename: path))

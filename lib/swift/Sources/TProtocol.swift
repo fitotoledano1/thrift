@@ -114,17 +114,46 @@ public extension TProtocol {
 
   func validateValue(_ value: Any?, named name: String) throws {
     if value == nil {
-      throw TProtocolError(error: .unknown, message: "Missing required value for field: \(name)")
+      throw TProtocolError(error: .invalidData, message: "Missing required value for field: \(name)")
     }
   }
   
+  @available(*, deprecated, message: "Takes the reply to any call. Generate the code again.")
   func readResultMessageBegin() throws {
-    let (_, type, _) = try readMessageBegin();
-    if type == .exception {
+    _ = try readReplyHeader()
+  }
+
+  /// Reads the header of the reply to the call `sequenceID` of the function `name`. Throws the
+  /// error that the server has answered with instead. A message that is not the reply to this call
+  /// is skipped, and makes the call fail.
+  func readResultMessageBegin(name: String, sequenceID: Int32) throws {
+    let (replyName, type, replyID) = try readReplyHeader()
+    let mismatch: TApplicationError
+    if type != .reply {
+      mismatch = TApplicationError(error: .invalidMessageType,
+                                   message: "\(name) failed: invalid message type")
+    } else if replyName != name {
+      mismatch = TApplicationError(error: .wrongMethodName(methodName: replyName),
+                                   message: "\(name) failed: wrong method name")
+    } else if replyID != sequenceID {
+      mismatch = TApplicationError(error: .badSequenceId,
+                                   message: "\(name) failed: out of sequence response")
+    } else {
+      return
+    }
+    try skip(type: .struct)
+    try readMessageEnd()
+    throw mismatch
+  }
+
+  private func readReplyHeader() throws -> (String, TMessageType, Int32) {
+    let header = try readMessageBegin()
+    if header.1 == .exception {
       let x = try readException()
+      try readMessageEnd()
       throw x
     }
-    return
+    return header
   }
   
   func readException() throws -> TApplicationError {
@@ -172,7 +201,8 @@ public extension TProtocol {
     case .i32:    _ = try read() as Int32
     case .i64:    _ = try read() as Int64
     case .double: _ = try read() as Double
-    case .string: _ = try read() as String
+    // Not as a String: a binary has the same type, and its bytes can be anything.
+    case .string: _ = try read() as Data
     case .uuid: _ = try read() as UUID
 
     case .struct:
@@ -224,6 +254,22 @@ public extension TProtocol {
 
     default:
       throw TProtocolError(error: .invalidData, message: "Invalid data")
+    }
+  }
+}
+
+extension String {
+  /// The text of UTF-8 bytes, or nil if they are not valid. Foundation leaves out a byte order
+  /// mark at the start; this keeps it.
+  init?<Bytes: Collection>(utf8 bytes: Bytes) where Bytes.Element == UInt8 {
+    guard bytes.starts(with: [0xEF, 0xBB, 0xBF]) else {
+      self.init(bytes: bytes, encoding: .utf8)
+      return
+    }
+    self.init(decoding: bytes, as: UTF8.self)
+    // Bytes that are not valid have been replaced.
+    guard self.utf8.elementsEqual(bytes) else {
+      return nil
     }
   }
 }

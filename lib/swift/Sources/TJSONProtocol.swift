@@ -33,6 +33,7 @@ public class TJSONProtocol: TProtocol {
 
     // Temporary buffer used by several methods
     private var tempBuffer: [UInt8] = [0,0,0,0]
+    private var budget = TMessageBudget()
     private var contextStack: JSONContextStack = JSONContextStack()
     private var currentContext: JSONBaseContext?
     private var context: JSONBaseContext {
@@ -86,6 +87,10 @@ public class TJSONProtocol: TProtocol {
      was in an undefined state due to dangling/stale/obsolete contexts
      */
     func resetContext() {
+        if (!contextStack.isEmpty()) {
+            // An error has ended the last message: a byte that was read ahead belongs to that one.
+            optionalReader = LookaheadReader(on: self)
+        }
         contextStack.clear()
         currentContext = JSONBaseContext(on: self)
     }
@@ -235,7 +240,7 @@ public class TJSONProtocol: TProtocol {
      */
     func readJsonString(skipContext: Bool) throws -> [UInt8] {
         if (!skipContext) {
-            try context.readConditionalDelimiter()
+            try readDelimiter()
         }
         try readJsonSyntaxChar(bytes: TJSONProtocolConstants.Quote)
 
@@ -325,7 +330,7 @@ public class TJSONProtocol: TProtocol {
      Read in a JSON number.  If the context dictates, read in enclosing quotes.
      */
     func readJsonInteger() throws -> Int64 {
-        try context.readConditionalDelimiter()
+        try readDelimiter()
         let escapeNum = try context.escapeNumbers()
         if (escapeNum) {
             try readJsonSyntaxChar(bytes: TJSONProtocolConstants.Quote)
@@ -368,7 +373,7 @@ public class TJSONProtocol: TProtocol {
      Read in a JSON double value. Throw if the value is not wrapped in quotes when expected or if wrapped in quotes when not expected.
      */
     func readJsonDouble() throws -> Double {
-        try context.readConditionalDelimiter()
+        try readDelimiter()
 
         let escapeNum = try context.escapeNumbers()
         let str: String
@@ -402,7 +407,7 @@ public class TJSONProtocol: TProtocol {
      Read in a JSON string containing base-64 encoded data and decode it.
      */
     func readJsonBase64() throws -> [UInt8] {
-        var b = try readJsonString(skipContext: false)
+        let b = try readJsonString(skipContext: false)
         var len = b.count
         var off = 0
         var size = 0
@@ -411,11 +416,13 @@ public class TJSONProtocol: TProtocol {
         while( (len > 0) && (b[len - 1] == "=".asciiBytes()[0]) ) {
             len -= 1
         }
+        // Not decoded in place: every write to an array that is also being read copies it.
+        var result = [UInt8](repeating: 0, count: len)
 
         // Read & decode full byte triplets = 4 source bytes
         while (len > 4) {
             // Decode 4 bytes at a time
-            TBase64Utils.decode(src: b, srcOff: off, len: 4, dst: &b, dstOff: size) // Nb: decode in place
+            TBase64Utils.decode(src: b, srcOff: off, len: 4, dst: &result, dstOff: size)
             off += 4
             len -= 4
             size += 3
@@ -425,16 +432,16 @@ public class TJSONProtocol: TProtocol {
         // (invalid base64 but legal for skip of reqular string exType)
         if (len > 1) {
             // Decode remainder
-            TBase64Utils.decode(src: b, srcOff: off, len: len, dst: &b, dstOff: size) // NB: decode in place
+            TBase64Utils.decode(src: b, srcOff: off, len: len, dst: &result, dstOff: size)
             size += len - 1
         }
 
-        let result: [UInt8] = Array(b[0..<size])
+        result.removeLast(result.count - size)
         return result
     }
 
     func readJsonObjectStart() throws {
-        try context.readConditionalDelimiter()
+        try readDelimiter()
         try readJsonSyntaxChar(bytes: TJSONProtocolConstants.LeftBrace)
         pushContext(JSONPairContext(on: self))
     }
@@ -445,7 +452,7 @@ public class TJSONProtocol: TProtocol {
     }
 
     func readJsonArrayStart() throws {
-        try context.readConditionalDelimiter()
+        try readDelimiter()
         try readJsonSyntaxChar(bytes: TJSONProtocolConstants.LeftBracket)
         pushContext(JSONListContext(on: self))
     }
@@ -458,6 +465,7 @@ public class TJSONProtocol: TProtocol {
     // MARK: - TProtocol
     public func readMessageBegin() throws -> (String, TMessageType, Int32) {
         resetContext()
+        budget.beginMessage(in: self)
         try readJsonArrayStart()
 
         let version = try readJsonInteger()
@@ -466,9 +474,10 @@ public class TJSONProtocol: TProtocol {
         }
 
         let buf = try readJsonString(skipContext: false)
-        guard let name = String(bytes: buf, encoding: .utf8) else {
+        guard let name = String(utf8: buf) else {
             throw TProtocolError(error: .invalidData, message: "Invalid message name")
         }
+        try name.checkCombiningMarks()
         guard let type = TMessageType(rawValue: try readJsonInteger(as: Int32.self)) else {
             throw TProtocolError(error: .invalidData, message: "Invalid message type")
         }
@@ -479,9 +488,11 @@ public class TJSONProtocol: TProtocol {
 
     public func readMessageEnd() throws {
         try readJsonArrayEnd()
+        budget.endMessage()
     }
 
     public func readStructBegin() throws -> String {
+        budget.beginStruct(in: self)
         try readJsonObjectStart()
         return ""
     }
@@ -520,7 +531,8 @@ public class TJSONProtocol: TProtocol {
 
         let count = try readJsonContainerSize()
 
-        try checkReadBytesAvailable(keyType: keyType, valueType: valueType, count: count)
+        let entrySize = getMinSerializedSize(keyType) + getMinSerializedSize(valueType)
+        try budget.checkContainer(count, elementSize: entrySize, in: self)
         try readJsonObjectStart()
         return (keyType, valueType, count)
     }
@@ -538,7 +550,7 @@ public class TJSONProtocol: TProtocol {
 
         let count = try readJsonContainerSize()
 
-        try checkReadBytesAvailable(elementType, count)
+        try budget.checkContainer(count, elementSize: getMinSerializedSize(elementType), in: self)
 
         return (elementType, count)
     }
@@ -555,7 +567,7 @@ public class TJSONProtocol: TProtocol {
 
         let count = try readJsonContainerSize()
 
-        try checkReadBytesAvailable(elementType, count)
+        try budget.checkContainer(count, elementSize: getMinSerializedSize(elementType), in: self)
         return (elementType, count)
     }
 
@@ -565,7 +577,7 @@ public class TJSONProtocol: TProtocol {
 
     public func read() throws -> String {
         let buf = try readJsonString(skipContext: false)
-        guard let str = String(bytes: buf, encoding: .utf8) else {
+        guard let str = String(utf8: buf) else {
             throw TProtocolError(error: .invalidData, message: "Cannot convert bytes to string")
         }
         return str
@@ -755,24 +767,25 @@ public class TJSONProtocol: TProtocol {
     }
 
     // MARK: - Private functions
-    private func checkReadBytesAvailable(keyType: TType, valueType: TType, count: Int32) throws {
-        let elmSize = try getMinSerializedSize(keyType) + getMinSerializedSize(valueType)
-        _ = Int64(count) * Int64(elmSize)
-        // TODO: implement checkReadBytesAvailable in TTransport
-        // transport.checkReadBytesAvailable(size: count * elmSize)
+    /// Reads what separates the next value from the one before it.
+    private func readDelimiter() throws {
+        budget.beginValue(in: self)
+        try context.readConditionalDelimiter()
     }
 
-    private func checkReadBytesAvailable(_ elementType: TType, _ count: Int32) throws {
-        let elmSize = try getMinSerializedSize(elementType)
-        _ = Int64(count) * Int64(elmSize)
-        // TODO: implement checkReadBytesAvailable in TTransport
-        // transport.checkReadBytesAvailable(size: count * elmSize)
+    /// Reads the next byte of the input.
+    fileprivate func readByte() throws -> UInt8 {
+        try budget.take(1, in: self)
+        guard let byte = try transport.readAll(size: 1).first else {
+            throw TTransportError(error: .endOfFile)
+        }
+        return byte
     }
 
-    private func getMinSerializedSize(_ type: TType) throws -> Int32  {
+    /// The fewest bytes that a value of a type takes
+    private func getMinSerializedSize(_ type: TType) -> Int {
         switch(type) {
-        case .stop, .void: return 0
-        case .bool, .i8, .i16, .i32, .i64, .double: return 1
+        case .stop, .void, .bool, .i8, .i16, .i32, .i64, .double: return 1
         case .string, .struct, .map, .set, .list: return 2 // empty object
         case .uuid: return 36
         }
@@ -785,7 +798,8 @@ public class TJSONProtocol: TProtocol {
      This base context does nothing
      */
     class JSONBaseContext {
-        var proto: TJSONProtocol
+        // Unowned, since the protocol owns its contexts and its reader.
+        unowned let proto: TJSONProtocol
 
         init(on proto: TJSONProtocol) {
             self.proto = proto
@@ -899,7 +913,7 @@ public class TJSONProtocol: TProtocol {
     class LookaheadReader {
         private var byteData: UInt8?
         private var hasData: Bool = false
-        var proto: TJSONProtocol
+        unowned let proto: TJSONProtocol
 
         init(on proto: TJSONProtocol) {
             self.proto = proto
@@ -909,8 +923,7 @@ public class TJSONProtocol: TProtocol {
             if (hasData) {
                 hasData = false
             } else {
-                let data = try proto.transport.readAll(size: 1)
-                byteData = Array(data)[0]
+                byteData = try proto.readByte()
             }
             if let byte = byteData {
                 return byte
@@ -920,8 +933,7 @@ public class TJSONProtocol: TProtocol {
 
         func peek() throws -> UInt8 {
             if (!hasData) {
-                let data = try proto.transport.readAll(size: 1)
-                byteData = Array(data)[0]
+                byteData = try proto.readByte()
                 hasData = true
             }
             if let byte = byteData {

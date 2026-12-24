@@ -72,7 +72,9 @@ final class DefaultValueTests: XCTestCase {
 
   func testRequiredFieldHasToBeInTheData() {
     XCTAssertThrowsError(try read(DefaultValues.self, [0])) { error in
-      XCTAssertTrue(error is TProtocolError, "\(error)")
+      guard case .invalidData? = (error as? TProtocolError)?.error else {
+        return XCTFail("\(error)")
+      }
     }
   }
 

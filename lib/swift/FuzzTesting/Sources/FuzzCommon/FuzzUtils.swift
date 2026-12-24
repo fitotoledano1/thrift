@@ -46,6 +46,11 @@ public func roundtripWithProtocol<P: TProtocol>(
         return 0
     }
     
+    // An object with a NaN does not equal even itself, so it can't be compared.
+    guard testObj == testObj else {
+        return 0
+    }
+    
     // Now do a roundtrip test with the converted object
     do {
         // Serialize
@@ -67,7 +72,8 @@ public func roundtripWithProtocol<P: TProtocol>(
         }
         
     } catch {
-        // Catch expected exceptions
+        // What could be read can also be written and read again.
+        fatalError("Roundtrip test failed: \(error)")
     }
     
     return 0
