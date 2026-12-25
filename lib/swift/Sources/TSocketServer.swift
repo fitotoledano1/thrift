@@ -301,8 +301,12 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     let inProtocol = InProtocol(on: transport)
     let outProtocol = OutProtocol(on: transport)
 
+    if ownDescriptor < 0 {
+      // stop() could not end this connection, so end it now.
+      print("TSocketServer: Could not serve a client: too many open files")
+    }
     do {
-      while lock.withLock({ !isStopped }) {
+      while ownDescriptor >= 0 && lock.withLock({ !isStopped }) {
         try processor.process(on: inProtocol, outProtocol: outProtocol)
       }
     } catch let error {

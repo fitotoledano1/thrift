@@ -116,6 +116,23 @@ private func limitDescriptors(to number: rlim_t) -> rlim_t {
   return former
 }
 
+/// Runs `body` while the process can open no more than `number` descriptors.
+func withFreeDescriptors<T>(_ number: Int, _ body: () throws -> T) rethrows -> T {
+  let limit = limitDescriptors(to: rlim_t(openDescriptors() + 40))
+  var files = [Int32]()
+  repeat {
+    files.append(dup(0))
+  } while files.last! >= 0
+  files.removeLast()
+  files.suffix(number).forEach { close($0) }
+  files.removeLast(number)
+  defer {
+    files.forEach { close($0) }
+    _ = limitDescriptors(to: limit)
+  }
+  return try body()
+}
+
 /// The processor time that the process has used so far, in seconds.
 private func processorTime() -> Double {
   return Double(clock()) / Double(CLOCKS_PER_SEC)
@@ -345,6 +362,24 @@ class TSocketServerTests: XCTestCase {
       XCTAssertEqual(try client.echo("a"), "a")
       try XCTSkipUnless(server.descriptors[1] == server.descriptors[0])
       usleep(600_000)
+      server.stop()
+      XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
+    }
+  }
+
+  func testStopEndsAConnectionThatTookTheLastDescriptor() throws {
+    let server = try SocketServer(port: 0, inProtocol: TBinaryProtocol.self,
+                                  outProtocol: TBinaryProtocol.self,
+                                  processor: SlowToFailProcessor())
+    defer { server.stop() }
+    let port = localPort(of: server.socketFileHandle.fileDescriptor)
+    run {
+      // One for each end of the connection, and none for the server's duplicate.
+      let client: Client = try withFreeDescriptors(2) {
+        let client = try Client(port: port)
+        usleep(200_000)
+        return client
+      }
       server.stop()
       XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
     }
