@@ -177,6 +177,13 @@ class TProtocolTests: XCTestCase {
     try assertRoundTrip(TMap<UUID, String>([UUID(): "text"]))
   }
 
+  func testStructAsksForItsFieldIdsOnce() throws {
+    CountingStruct.requests = 0
+    try CountingStruct().write(to: TBinaryProtocol(on: transport))
+    XCTAssertEqual(CountingStruct.requests, 1)
+    XCTAssertEqual(transport.writeBuffer, Data([3, 0, 1, 7, 3, 0, 2, 8, 3, 0, 3, 9, 0]))
+  }
+
   func testReadsTheNextReplyAfterAnException() throws {
     for proto in protocols {
       try proto.writeException(messageName: "f", sequenceID: 1,
@@ -215,6 +222,24 @@ class TProtocolTests: XCTestCase {
         }
       }
     }
+  }
+}
+
+/// Knows how often it was asked for the ids of its fields. Generated code builds them each time.
+private struct CountingStruct: TStruct {
+  static var requests = 0
+  static var fieldIds: [String: Int32] {
+    requests += 1
+    return ["a": 1, "b": 2, "c": 3]
+  }
+  static var structName: String { return "S" }
+
+  var a: Int8 = 7
+  var b: Int8 = 8
+  var c: Int8 = 9
+
+  static func read(from proto: TProtocol) throws -> CountingStruct {
+    throw TProtocolError(error: .notImplemented)
   }
 }
 

@@ -970,6 +970,7 @@ public struct TJSONProtocolConstants {
     public static let EscapeChars: [Character] = ["\"", "\\", "/", "b", "f", "n", "r", "t"]
     public static let EscapeCharValues: [UInt8] = "\"\\/\u{0008}\u{000C}\n\r\t".asciiBytes()
     public static let EscSequences: [UInt8] = "\\u00".asciiBytes()
+    static let NumberBytes: [UInt8] = "+-.0123456789Ee".asciiBytes()
 
     public struct TypeNames {
         public static let NameBool: [UInt8] = "tf".asciiBytes()
@@ -1032,11 +1033,7 @@ extension UInt8 {
     }
 
     public func isJsonNumeric() -> Bool {
-        let numberBytes = "+-.0123456789Ee".asciiBytes()
-        if (numberBytes.contains(self)) {
-            return true
-        }
-        return false
+        return TJSONProtocolConstants.NumberBytes.contains(self)
     }
 
     public func asCharacter() -> Character {

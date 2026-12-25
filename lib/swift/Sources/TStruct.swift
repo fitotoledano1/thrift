@@ -60,12 +60,14 @@ public extension TStruct {
   private func forEach(_ block: (_ name: String, _ value: TSerializable, _ id: Int32) throws -> Void) rethrows {
     // Mirror the object, getting (name: String?, value: Any) for every property
     let mirror = Mirror(reflecting: self)
+    // Generated code builds the dictionary each time it is asked for it.
+    let fieldIds: [String: Int32] = Self.fieldIds
     
     // Iterate through all children, ignore empty property names
     for (propName, propValue) in mirror.children {
       guard let propName = propName else { continue }
 
-      if let tval = unwrap(any: propValue, parent: mirror) as? TSerializable, let id = Self.fieldIds[propName] {
+      if let tval = unwrap(any: propValue, parent: mirror) as? TSerializable, let id = fieldIds[propName] {
         try block(propName, tval, id)
       }
     }
