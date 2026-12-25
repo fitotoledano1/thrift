@@ -471,6 +471,23 @@ class TSocketServerTests: XCTestCase {
     }
   }
 
+  func testClientsHaveEnoughStackForDeeplyNestedStructs() throws {
+    let (_, port) = try startServer(configuration: TConfiguration(recursionLimit: 1000))
+    run {
+      let client = try Client(port: port)
+      // To skip a field with 500 structs in each other takes more than 1 MiB in a debug build.
+      try client.proto.writeMessageBegin(name: "echo", type: .call, sequenceID: 0)
+      for _ in 0..<500 {
+        try client.proto.writeFieldBegin(name: "", type: .struct, fieldID: 2)
+      }
+      for _ in 0...500 {
+        try client.proto.writeFieldStop()
+      }
+      try client.proto.writeMessageEnd()
+      XCTAssertEqual(try client.receive(), "")
+    }
+  }
+
   func testServesClientsOnAPath() throws {
     let path = "/tmp/thrift-\(UUID().uuidString)"
     defer { unlink(path) }

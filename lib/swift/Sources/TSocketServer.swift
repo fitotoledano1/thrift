@@ -48,6 +48,10 @@ private func startThread(_ body: @escaping () -> Void) -> Bool {
   pthread_attr_init(&attributes)
   defer { pthread_attr_destroy(&attributes) }
   pthread_attr_setdetachstate(&attributes, Int32(PTHREAD_CREATE_DETACHED))
+  // The default is 8 MiB on Linux, but 512 KiB on Apple platforms. In a debug build, that is too
+  // little for a struct with 100 fields that is nested as deep as the default limit allows. A stack
+  // only takes memory for what is used of it, but 32-bit platforms are short of addresses.
+  pthread_attr_setstacksize(&attributes, Int.bitWidth > 32 ? 8 << 20 : 2 << 20)
   let code = pthread_create(&thread, &attributes, { argument in
     // This is an Optional on Linux, but not on Apple platforms.
     let context = (argument as UnsafeMutableRawPointer?)!
