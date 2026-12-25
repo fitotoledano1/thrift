@@ -60,6 +60,13 @@ private func startThread(_ body: @escaping () -> Void) -> Bool {
   return code == 0
 }
 
+#if !canImport(ObjectiveC)
+/// Only Objective-C has objects that wait in a pool for their release.
+private func autoreleasepool(_ body: () throws -> Void) rethrows {
+  try body()
+}
+#endif
+
 /// The error of a server that cannot start on `path`. errno has the reason.
 private func startError(_ step: String, _ path: String) -> TTransportError {
   let reason = String(cString: strerror(errno))
@@ -312,7 +319,10 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     }
     do {
       while ownDescriptor >= 0 && lock.withLock({ !isStopped }) {
-        try processor.process(on: inProtocol, outProtocol: outProtocol)
+        // Without a pool, what a handler leaves to one would stay until the client leaves.
+        try autoreleasepool {
+          try processor.process(on: inProtocol, outProtocol: outProtocol)
+        }
       }
     } catch let error {
       if !isEndOfConnection(error, ownDescriptor) {

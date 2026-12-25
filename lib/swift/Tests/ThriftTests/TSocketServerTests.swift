@@ -218,6 +218,25 @@ private class SlowToFailProcessor: TProcessor {
   }
 }
 
+#if canImport(ObjectiveC)
+/// An object that tells when it is freed.
+private final class Autoreleased {
+  static let isFreed = DispatchSemaphore(value: 0)
+
+  deinit {
+    Autoreleased.isFreed.signal()
+  }
+}
+
+/// Leaves an object to the autorelease pool in each call, as many functions of Cocoa do.
+private class AutoreleasingProcessor: TProcessor {
+  func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
+    _ = Unmanaged.passRetained(Autoreleased()).autorelease()
+    try EchoProcessor().process(on: inProtocol, outProtocol: outProtocol)
+  }
+}
+#endif
+
 private class SocketServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, SlowToFailProcessor> {
   private let lock = NSLock()
   private var accepted = [Int32]()
@@ -414,6 +433,22 @@ class TSocketServerTests: XCTestCase {
       XCTAssertTrue(sendsWithoutDelay(server.descriptors[0]))
     }
   }
+
+  #if canImport(ObjectiveC)
+  func testFreesTheObjectsOfACallWhileTheClientStays() throws {
+    let server = try TSocketServer(port: 0, inProtocol: TBinaryProtocol.self,
+                                   outProtocol: TBinaryProtocol.self,
+                                   processor: AutoreleasingProcessor())
+    defer { server.stop() }
+    let port = localPort(of: server.socketFileHandle.fileDescriptor)
+    run {
+      let client = try Client(port: port)
+      XCTAssertEqual(try client.echo("a"), "a")
+      XCTAssertEqual(Autoreleased.isFreed.wait(timeout: .now() + 5), .success)
+      XCTAssertEqual(try client.echo("b"), "b")
+    }
+  }
+  #endif
 
   func testStopReleasesTheServer() throws {
     weak var server: Server?
