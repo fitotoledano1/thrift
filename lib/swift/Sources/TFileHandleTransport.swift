@@ -19,6 +19,11 @@
 
 import Foundation
 
+/// Reads from a file handle and writes to one. They can stand for a socket, a file or a pipe.
+///
+/// Once nobody reads from a pipe any more, a write to it raises SIGPIPE, which ends the program by
+/// default. With `signal(SIGPIPE, SIG_IGN)`, the write throws an error instead. A write to a socket
+/// always does.
 public class TFileHandleTransport: TTransport {
   /// The limits for what the protocols read from this transport.
   public var configuration = TConfiguration()
