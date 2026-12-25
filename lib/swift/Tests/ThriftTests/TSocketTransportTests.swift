@@ -143,6 +143,22 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertFalse(try transport.isOpen())
   }
 
+  func testSignalsDoNotPutTheTimeoutOff() throws {
+    for call in [{ _ = try $0.read(size: 1) }, { try $0.write(data: Data(count: 16 << 20)) }]
+      as [(TSocketTransport) throws -> Void] {
+      tearDown()
+      setUp()
+      transport.timeout = 0.2
+      let signals = SignalSender(to: pthread_self())
+      // Without an end, a call that starts to count again after each signal would hang.
+      DispatchQueue.global().asyncAfter(deadline: .now() + 2) { signals.stop() }
+      let start = Date()
+      XCTAssertThrowsError(try call(transport)) { assertCode(of: $0, is: .timedOut) }
+      XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+      signals.stop()
+    }
+  }
+
   func testWriteThrowsOnceThePeerHasClosed() throws {
     let signals = BrokenPipeSignals()
     defer { signals.stopCounting() }
