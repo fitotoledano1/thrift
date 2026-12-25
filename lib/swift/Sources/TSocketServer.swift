@@ -60,6 +60,11 @@ private func startThread(_ body: @escaping () -> Void) -> Bool {
   return code == 0
 }
 
+/// In the server, `close` is the name of a method.
+private func closeDescriptor(_ descriptor: Int32) {
+  close(descriptor)
+}
+
 open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processor: TProcessor> {
   var socketFileHandle: FileHandle
   let processor: Processor
@@ -264,23 +269,34 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     return transport
   }
 
+  /// Whether `transport` closes `descriptor` itself, or has done so already.
   private func closes(_ transport: TTransport, _ descriptor: Int32) -> Bool {
     if let framed = transport as? TFramedTransport {
       return closes(framed.transport, descriptor)
     }
-    return (transport as? TSocketTransport)?.socketDescriptor == descriptor
+    return (transport as? TSocketTransport)?.originalDescriptor == descriptor
+  }
+
+  /// Has stop() end a client's connection through the descriptor `new` instead of `old`.
+  private func replaceClient(_ old: Int32, with new: Int32) {
+    lock.withLock {
+      clients.remove(old)
+      clients.insert(new)
+    }
   }
 
   private func handleClientConnection(_ clientSocket: FileHandle, _ descriptor: Int32) {
+    // A transport that closes its descriptor does so as soon as it fails, even before
+    // createTransport returns, and then something else can get the number. The server uses a
+    // duplicate until it knows that it closes the descriptor itself.
+    var ownDescriptor = dup(descriptor)
+    replaceClient(descriptor, with: ownDescriptor)
     let transport = createTransport(fileHandle: clientSocket)
-    // A transport that closes its descriptor does so as soon as it fails, and then the next client
-    // can get the number. For stop(), the server has a descriptor of its own in this case.
-    let ownSocket = closes(transport, descriptor)
-      ? FileHandle(fileDescriptor: dup(descriptor), closeOnDealloc: false) : clientSocket
-    let ownDescriptor = ownSocket.fileDescriptor
-    lock.withLock {
-      clients.remove(descriptor)
-      clients.insert(ownDescriptor)
+    let transportCloses = closes(transport, descriptor)
+    if !transportCloses {
+      replaceClient(ownDescriptor, with: descriptor)
+      closeDescriptor(ownDescriptor)
+      ownDescriptor = descriptor
     }
     let inProtocol = InProtocol(on: transport)
     let outProtocol = OutProtocol(on: transport)
@@ -296,7 +312,11 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     }
     lock.withLock { _ = clients.remove(ownDescriptor) }
     try? transport.close()
-    close(ownSocket)
+    if transportCloses {
+      closeDescriptor(ownDescriptor)
+    } else {
+      close(clientSocket)
+    }
     DispatchQueue.main.async {
       NotificationCenter.default
         .post(name: Notification.Name(rawValue: TSocketServerClientConnectionFinished),

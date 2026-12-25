@@ -162,6 +162,9 @@ public class TSocketTransport : TTransport {
   /// The socket, or -1 once the transport is closed.
   public var socketDescriptor: Int32
 
+  /// The socket that the transport was created with, also once it is closed.
+  let originalDescriptor: Int32
+
   /// The limits for what the protocols read from this transport.
   public var configuration = TConfiguration()
 
@@ -180,6 +183,7 @@ public class TSocketTransport : TTransport {
   /// - parameter socketDescriptor: posix socket descriptor (Int32)
   public init(socketDescriptor: Int32) {
     self.socketDescriptor = socketDescriptor
+    originalDescriptor = socketDescriptor
   }
   
   

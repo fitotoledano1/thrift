@@ -180,6 +180,15 @@ private class OwningServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, Echo
   }
 }
 
+/// Reads something from a client before it serves it, for example a version.
+private class GreetingServer: OwningServer {
+  override func createTransport(fileHandle: FileHandle) -> TTransport {
+    let transport = super.createTransport(fileHandle: fileHandle)
+    _ = try? transport.readAll(size: 4)
+    return transport
+  }
+}
+
 /// Passes an error on after 0.5 seconds, like a processor that writes a log first.
 private class SlowToFailProcessor: TProcessor {
   func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
@@ -275,16 +284,24 @@ class TSocketServerTests: XCTestCase {
   }
 
   func testLeavesADescriptorAloneThatTheTransportHasClosed() throws {
-    let server = try OwningServer(port: 0, inProtocol: TBinaryProtocol.self,
-                                  outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
-    defer { server.stop() }
-    let port = localPort(of: server.socketFileHandle.fileDescriptor)
-    run {
-      close(connectToLoopback(port: port))
-      XCTAssertTrue(eventually { OwningTransport.reusedNumber >= 0 })
-      usleep(200_000)
-      XCTAssertNotEqual(fcntl(OwningTransport.reusedNumber, F_GETFD), -1, "closed by the server")
-      close(OwningTransport.reusedNumber)
+    let servers = try [
+      OwningServer(port: 0, inProtocol: TBinaryProtocol.self, outProtocol: TBinaryProtocol.self,
+                   processor: EchoProcessor()),
+      GreetingServer(port: 0, inProtocol: TBinaryProtocol.self, outProtocol: TBinaryProtocol.self,
+                     processor: EchoProcessor())
+    ]
+    defer { servers.forEach { $0.stop() } }
+    for server in servers {
+      let port = localPort(of: server.socketFileHandle.fileDescriptor)
+      OwningTransport.reusedNumber = -1
+      run {
+        close(connectToLoopback(port: port))
+        XCTAssertTrue(eventually { OwningTransport.reusedNumber >= 0 })
+        usleep(200_000)
+        XCTAssertNotEqual(fcntl(OwningTransport.reusedNumber, F_GETFD), -1,
+                          "closed by the \(type(of: server))")
+        close(OwningTransport.reusedNumber)
+      }
     }
   }
 
