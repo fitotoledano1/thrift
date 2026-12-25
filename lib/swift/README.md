@@ -73,9 +73,13 @@ do {
 }
 ```
 
-The timeouts are in seconds. Without them, a client waits for its server for as long as it
-takes. Once a read or a write has failed, the transport is closed: connect again for the next
-call.
+The timeouts are in seconds. Without them, a client waits for its server for as long as it takes.
+
+After an exception that the service declares, or a `TApplicationError`, the client can go on with
+the next call. After any other error, close the transport and use a new one. `TSocketTransport`
+closes itself when a read or a write fails, but not when the protocol gives up, for example because
+of a limit (see below). The rest of the message has not been sent or read then, and the next call
+would begin in the middle of it.
 
 When a transport fails, for example because of a timeout, it throws a `TTransportError`. The binary
 and the compact protocol wrap that in a `TProtocolError`, as its `underlyingError`:
