@@ -363,6 +363,15 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertThrowsError(try TSocketTransport(path: path)) { assertCode(of: $0, is: .notOpen) }
   }
 
+  func testConnectRejectsAPathThatIsEmptyOrHasAZeroByte() {
+    for path in ["", "\0name", "/tmp/a\0b"] {
+      XCTAssertThrowsError(try TSocketTransport(path: path), path.debugDescription) {
+        assertCode(of: $0, is: .notOpen)
+        XCTAssertTrue("\($0)".contains(String(cString: strerror(EINVAL))), "\($0)")
+      }
+    }
+  }
+
   func testFailedConnectToAPathGivesTheReasonAndClosesTheSocket() {
     let before = openDescriptors()
     for _ in 0..<10 {

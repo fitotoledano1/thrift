@@ -57,6 +57,13 @@ public class UnixSocket {
     socketAddress = sockaddr_un()
     socketAddress.sun_family = sa_family_t(AF_UNIX)
 
+    // A zero byte would end the path. On Linux, an address without a path is one of its own.
+    guard !path.isEmpty, !path.utf8.contains(0) else {
+      fd = -1
+      errno = EINVAL
+      return
+    }
+
     let lengthOfPath = path.withCString { Int(strlen($0)) }
 
     guard lengthOfPath < MemoryLayout.size(ofValue: socketAddress.sun_path) else {

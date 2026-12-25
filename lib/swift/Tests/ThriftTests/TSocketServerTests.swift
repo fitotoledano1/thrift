@@ -449,7 +449,7 @@ class TSocketServerTests: XCTestCase {
     let used = "/tmp/thrift-\(UUID().uuidString)"
     defer { unlink(used) }
     try startServer(path: used)
-    for (path, code) in [(used, EADDRINUSE), ("/no/such/directory/socket", ENOENT),
+    for (path, code) in [(used, EADDRINUSE), ("/no/such/directory/socket", ENOENT), ("", EINVAL),
                          ("/tmp/" + String(repeating: "a", count: 200), ENAMETOOLONG)] {
       XCTAssertThrowsError(try startServer(path: path)) {
         assertCode(of: $0, is: .notOpen)
