@@ -77,6 +77,17 @@ The timeouts are in seconds. Without them, a client waits for its server for as 
 takes. Once a read or a write has failed, the transport is closed: connect again for the next
 call.
 
+When a transport fails, for example because of a timeout, it throws a `TTransportError`. The binary
+and the compact protocol wrap that in a `TProtocolError`, as its `underlyingError`:
+
+```swift
+} catch let error as TProtocolError {
+    if case .timedOut? = (error.underlyingError as? TTransportError)?.error {
+        print("The server has not answered in time")
+    }
+}
+```
+
 ## Server Example
 ```swift
 let server = try TSocketServer(port: 9090,

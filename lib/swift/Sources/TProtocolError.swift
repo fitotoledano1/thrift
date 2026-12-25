@@ -83,6 +83,10 @@ public struct TProtocolError : TError {
 
   public var extendedError: ExtendedErrorCode? = nil
 
+  /// The error of the transport that made the protocol fail, if there was one. After a timeout, for
+  /// example, it is a `TTransportError` with the code `timedOut`.
+  public var underlyingError: Error?
+
   public init(error: Code = .unknown,
               message: String? = nil,
               extendedError: ExtendedErrorCode? = nil) {
@@ -112,8 +116,8 @@ public struct TProtocolError : TError {
 /// Wrapper for Transport errors in Protocols.  Inspired by Thrift-Cocoa PROTOCOL_TRANSPORT_ERROR
 /// macro.  Modified to be more Swift-y.  Catches any TError thrown within the block and
 /// rethrows a given TProtocolError, the original error's description is appended to the new
-/// TProtocolError's message.  sourceFile, sourceLine, sourceMethod are auto-populated and should
-/// be ignored when calling.
+/// TProtocolError's message, and the original error is its underlyingError.  sourceFile,
+/// sourceLine, sourceMethod are auto-populated and should be ignored when calling.
 ///
 /// - parameter error:        TProtocolError to throw if the block throws
 /// - parameter sourceFile:   throwing file, autopopulated
@@ -139,6 +143,7 @@ func ProtocolTransportTry(error: TProtocolError = TProtocolError(),
     message += "Method: \(sourceMethod)"
     message += "\nOriginal Error:\n" + err.description
     error.message = message
+    error.underlyingError = err
     throw error
   }
 }

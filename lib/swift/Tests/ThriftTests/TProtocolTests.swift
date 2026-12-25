@@ -201,6 +201,21 @@ class TProtocolTests: XCTestCase {
     try TList<Bool>([true]).write(to: proto)
     XCTAssertEqual(transport.writeBuffer.dropFirst(header), Data([0x12, 0x01]))
   }
+
+  func testErrorsOfTheTransportCanBeToldApart() {
+    let broken = BrokenTransport()
+    for proto in [TBinaryProtocol(on: broken), TCompactProtocol(on: broken)] as [TProtocol] {
+      for call in [{ _ = try proto.readMessageBegin() }, { try proto.write("text") },
+                   { try proto.write(UUID()) }] as [() throws -> Void] {
+        XCTAssertThrowsError(try call(), "\(proto)") { error in
+          let underlying = (error as? TProtocolError)?.underlyingError
+          guard case .notOpen? = (underlying as? TTransportError)?.error else {
+            return XCTFail("\(proto): \(error)")
+          }
+        }
+      }
+    }
+  }
 }
 
 private struct BrokenTransport: TTransport {

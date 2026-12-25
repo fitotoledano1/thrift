@@ -433,6 +433,8 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func write(_ value: UUID) throws {
-    try self.transport.write(data: value.thriftBytes)
+    try ProtocolTransportTry(error: TProtocolError(message: "Transport write failed")) {
+      try self.transport.write(data: value.thriftBytes)
+    }
   }
 }
