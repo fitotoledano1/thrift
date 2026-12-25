@@ -2838,7 +2838,8 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
   block_open(out);
 
   out << '\n';
-  out << indent() << "let (messageName, _, sequenceID) = try inProtocol.readMessageBegin()" << '\n'
+  out << indent() << "let (messageName, " << (gen_cocoa_ ? "_" : "messageType")
+      << ", sequenceID) = try inProtocol.readMessageBegin()" << '\n'
       << '\n'
       << indent() << "if let processorHandler = " << name << ".processorHandlers[messageName]";
   block_open(out);
@@ -2857,9 +2858,12 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
     block_open(out);
     out << indent() << "try inProtocol.skip(type: .struct)" << '\n'
         << indent() << "try inProtocol.readMessageEnd()" << '\n'
-        << indent() << "let ex = TApplicationError(error: .unknownMethod(methodName: messageName))" << '\n'
+        << indent() << "if messageType != .oneway";
+    block_open(out);
+    out << indent() << "let ex = TApplicationError(error: .unknownMethod(methodName: messageName))" << '\n'
         << indent() << "try outProtocol.writeException(messageName: messageName, sequenceID: sequenceID, ex: ex)" << '\n'
         << indent() << "try outProtocol.transport.flush()" << '\n';
+    block_close(out);
   } else {
     out << indent() << "catch let error as NSError";
     block_open(out);

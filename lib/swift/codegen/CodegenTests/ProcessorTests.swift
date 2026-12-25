@@ -103,6 +103,33 @@ final class ProcessorTests: XCTestCase {
     XCTAssertEqual(transport.lastReply, Data())
     XCTAssertEqual(try client.notifications(), 1)
   }
+
+  func testUnknownFunctionIsAnsweredUnlessTheCallIsOneway() throws {
+    let transport = ProcessorTransport(processor: OnewayServiceProcessor(service: OnewayHandler()))
+    let proto = TBinaryProtocol(on: transport)
+    func call(_ type: TMessageType) throws {
+      try proto.writeMessageBegin(name: "unknown", type: type, sequenceID: 7)
+      try proto.writeStructBegin(name: "")
+      try proto.writeFieldValue("text", name: "", type: .string, id: 1)
+      try proto.writeFieldStop()
+      try proto.writeStructEnd()
+      try proto.writeMessageEnd()
+      try transport.flush()
+    }
+
+    try call(.oneway)
+    XCTAssertEqual(transport.lastReply, Data())
+
+    try call(.call)
+    let (name, type, sequenceID) = try proto.readMessageBegin()
+    XCTAssertEqual(name, "unknown")
+    XCTAssertEqual(type, .exception)
+    XCTAssertEqual(sequenceID, 7)
+    let error = try proto.readException()
+    XCTAssertEqual(error.error.thriftErrorCode,
+                   TApplicationError.Code.unknownMethod(methodName: nil).thriftErrorCode)
+  }
+
   func testProcessorCallsTheFunctionsOfExtendedServices() throws {
     let handler = ExtendedHandler()
     let transport = ProcessorTransport(processor: ExtendedServiceProcessor(service: handler))
