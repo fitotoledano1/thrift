@@ -184,6 +184,15 @@ class TFramedTransportTests: XCTestCase {
     XCTAssertEqual(try framed.readAll(size: 200), Data(repeating: 7, count: 200))
   }
 
+  func testFramesWithoutAValidSizeAreNotWritten() throws {
+    // The size of a frame is an i32. A frame that is one byte larger would take 2 GiB here.
+    XCTAssertEqual(try transport.encodeFrameSize(size: Int(Int32.max)),
+                   Data([0x7F, 0xFF, 0xFF, 0xFF]))
+    XCTAssertThrowsError(try transport.encodeFrameSize(size: Int(Int32.max) + 1)) {
+      assertCode(of: $0, is: .sizeLimit(limit: 0, got: 0))
+    }
+  }
+
   func testDeclaredSizesAreHeldToTheFrame() throws {
     // A frame with the size of a string, a list or a map only. The next one has enough bytes.
     let next = Data([0, 0, 0, 50]) + Data(count: 50)

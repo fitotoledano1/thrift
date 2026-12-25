@@ -83,7 +83,7 @@ public class TFramedTransport: TTransport {
     let buff = writeBuffer
     writeBuffer = Data()
 
-    let frameSize = encodeFrameSize(size: UInt32(buff.count))
+    let frameSize = try encodeFrameSize(size: buff.count)
 
     try transport.write(data: frameSize)
     try transport.write(data: buff)
@@ -96,7 +96,10 @@ public class TFramedTransport: TTransport {
 
 
 
-  private func encodeFrameSize(size: UInt32) -> Data {
+  func encodeFrameSize(size: Int) throws -> Data {
+    guard size <= Int32.max else {
+      throw TTransportError(error: .sizeLimit(limit: Int(Int32.max), got: size))
+    }
     var data = Data()
     data.append(Data([UInt8(0xff & (size >> 24))]))
     data.append(Data([UInt8(0xff & (size >> 16))]))
