@@ -213,8 +213,9 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       self.close(self.socketFileHandle)
       self.listenerClosed.signal()
     }
-    source.resume()
+    // A client can come at once, and createTransport can call stop().
     acceptSource = source
+    source.resume()
   }
 
   private func acceptClient(from listener: Int32) {
