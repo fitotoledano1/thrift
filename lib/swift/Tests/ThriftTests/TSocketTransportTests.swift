@@ -128,6 +128,30 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertTrue(try transport.isOpen())
   }
 
+  #if os(Linux)
+  // Other systems have no option that ends a connection as quickly.
+  func testIsNotOpenOnceTheSystemHasGivenUpTheConnection() throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    defer { close(listener) }
+    transport = try TSocketTransport(hostname: "127.0.0.1", port: port)
+    let server = accept(listener, nil, nil)
+    defer { close(server) }
+
+    // The server does not take what the client sends.
+    var milliseconds: UInt32 = 100
+    setsockopt(transport.socketDescriptor, Int32(IPPROTO_TCP), TCP_USER_TIMEOUT, &milliseconds,
+               socklen_t(MemoryLayout<UInt32>.size))
+    let bytes = [UInt8](repeating: 0, count: 1 << 16)
+    while send(transport.socketDescriptor, bytes, bytes.count, Int32(MSG_DONTWAIT)) > 0 { }
+
+    XCTAssertThrowsError(try transport.read(size: 1)) {
+      assertCode(of: $0, is: .notOpen)
+      XCTAssertTrue("\($0)".contains(String(cString: strerror(ETIMEDOUT))), "\($0)")
+    }
+    XCTAssertFalse(try transport.isOpen())
+  }
+  #endif
+
   func testIsNotOpenOnceThePeerHasEndedTheConnection() throws {
     close(peer)
     peer = -1

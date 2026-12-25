@@ -442,9 +442,10 @@ public class TSocketTransport : TTransport {
     let reason = String(cString: strerror(code))
     let error: TTransportError.ErrorCode
     switch code {
-    case EPIPE, ECONNRESET, ENOTCONN, EBADF: error = .notOpen
-    case EAGAIN, ETIMEDOUT:                  error = .timedOut
-    default:                                 error = .unknown
+    // ETIMEDOUT: the system has given the connection up. A timeout of the socket gives EAGAIN.
+    case EPIPE, ECONNRESET, ENOTCONN, EBADF, ETIMEDOUT: error = .notOpen
+    case EAGAIN:                                        error = .timedOut
+    default:                                            error = .unknown
     }
     return TTransportError(error: error, message: "\(operation) failed: \(reason)")
   }
