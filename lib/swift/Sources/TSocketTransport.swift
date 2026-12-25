@@ -217,10 +217,10 @@ public class TSocketTransport : TTransport {
     var next: UnsafeMutablePointer<addrinfo>? = first
     while let address = next?.pointee, sock < 0 {
       let candidate = socket(address.ai_family, address.ai_socktype, address.ai_protocol)
-      TSocketTransport.sendWithoutDelay(on: candidate)
       code = candidate >= 0
         ? TSocketTransport.connect(candidate, address, timeout: connectTimeout) : errno
       if code == 0 {
+        TSocketTransport.sendWithoutDelay(on: candidate)
         sock = candidate
       } else if candidate >= 0 {
         _ = Sys.close(candidate)

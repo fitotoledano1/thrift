@@ -236,6 +236,17 @@ class TSocketTransportTests: XCTestCase {
     }
   }
 
+  func testConnectGivesTheReasonWhenItCannotCreateASocket() throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    defer { close(listener) }
+    try withFreeDescriptors(0) {
+      XCTAssertThrowsError(try TSocketTransport(hostname: "127.0.0.1", port: port)) {
+        assertCode(of: $0, is: .notOpen)
+        XCTAssertTrue("\($0)".contains(String(cString: strerror(EMFILE))), "\($0)")
+      }
+    }
+  }
+
   func testConnectWithATimeoutGivesABlockingSocket() throws {
     let (listener, port) = try listenOnLoopback(AF_INET)
     defer { close(listener) }
