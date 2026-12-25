@@ -74,6 +74,10 @@ public class TFileTransport: TTransport {
     while data.count < size {
       let count = fread(&buffer, 1, min(buffer.count, size - data.count), fileHandle)
       if count == 0 {
+        let reason = String(cString: strerror(errno))
+        guard feof(fileHandle) != 0 else {
+          throw TTransportError(error: .unknown, message: "Reading failed: \(reason)")
+        }
         break
       }
       data.append(contentsOf: buffer[0..<count])
