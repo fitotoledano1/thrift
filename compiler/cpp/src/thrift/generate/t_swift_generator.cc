@@ -2150,9 +2150,12 @@ void t_swift_generator::generate_swift_service_client_send_function_implementati
   block_open(out);
   if (!gen_cocoa_) {
     // Serialize the request
+    if (!needs_protocol) {
+      indent(out) << "sequenceID &+= 1" << '\n';
+    }
     indent(out) << "try outProtocol.writeMessageBegin(name: \"" << funname << "\", "
                 << "type: " << (tfunction->is_oneway() ? ".oneway" : ".call") << ", "
-                << "sequenceID: 0)" << '\n';
+                << "sequenceID: " << (needs_protocol ? "0" : "sequenceID") << ")" << '\n';
 
     indent(out) << "let args = " << argsname << "(";
 
@@ -2235,7 +2238,7 @@ void t_swift_generator::generate_swift_service_client_recv_function_implementati
     // check for an exception, and that the reply belongs to this call
 
     indent(out) << "try inProtocol.readResultMessageBegin(name: \"" << tfunction->get_name() << "\", "
-                << "sequenceID: 0)" << '\n';
+                << "sequenceID: " << (needs_protocol ? "0" : "sequenceID") << ")" << '\n';
 
     string resultname = function_result_helper_struct_type(tservice, tfunction);
     indent(out);
@@ -3853,7 +3856,7 @@ string t_swift_generator::parameter(t_field* tfield, t_struct* tstruct, bool in_
  */
 string t_swift_generator::parameter_value(t_field* tfield, t_struct* tstruct, bool in_client) {
   static const std::set<string> client_names
-      = {"completion", "factory", "outProtocol", "proto", "Protocol", "transport"};
+      = {"completion", "factory", "outProtocol", "proto", "Protocol", "sequenceID", "transport"};
   string name = tfield->get_name();
   if (name != "self"
       && !(in_client

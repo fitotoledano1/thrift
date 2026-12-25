@@ -27,11 +27,11 @@ private final class ArgumentsHandler: Arguments {
             result: Swift.Int32, send_call: Swift.Int32, recv_call: Swift.Int32,
             transport: Swift.Int32, proto: Swift.Int32, factory: Swift.Int32,
             completion: Swift.Int32, error: Swift.Int32,
-            _outProtocol: Swift.Int32) throws -> Swift.Int32 {
+            _outProtocol: Swift.Int32, sequenceID: Swift.Int32) throws -> Swift.Int32 {
     let numbers = [args, outProtocol, inProtocol, result, send_call, recv_call, transport, proto,
-                   factory, completion, error, _outProtocol]
+                   factory, completion, error, _outProtocol, sequenceID]
     // Every argument has arrived at its place.
-    return numbers == Array(1...12) ? 0 : 1
+    return numbers == Array(1...13) ? 0 : 1
   }
 
   func nothing(data: Gen_codegen_NameClashTest.Data,
@@ -92,7 +92,7 @@ final class NameClashTests: XCTestCase {
     let client = ArgumentsClient(inoutProtocol: TBinaryProtocol(on: transport))
     XCTAssertEqual(try client.call(args: 1, outProtocol: 2, inProtocol: 3, result: 4, send_call: 5,
                                    recv_call: 6, transport: 7, proto: 8, factory: 9,
-                                   completion: 10, error: 11, _outProtocol: 12), 0)
+                                   completion: 10, error: 11, _outProtocol: 12, sequenceID: 13), 0)
     let data = Gen_codegen_NameClashTest.Data(bytes: Foundation.Data())
     let string = Gen_codegen_NameClashTest.String(text: "x", number: 0)
     XCTAssertThrowsError(try client.nothing(data: data, string: string)) { error in
