@@ -60,6 +60,14 @@ private func startThread(_ body: @escaping () -> Void) -> Bool {
   return code == 0
 }
 
+/// The error of a server that cannot start on `path`. errno has the reason.
+private func startError(_ step: String, _ path: String) -> TTransportError {
+  let reason = String(cString: strerror(errno))
+  let message = "Could not \(step) \(path) (\(reason))"
+  print("TSocketServer: \(message)")
+  return TTransportError(error: .notOpen, message: message)
+}
+
 /// In the server, `close` is the name of a method.
 private func closeDescriptor(_ descriptor: Int32) {
   close(descriptor)
@@ -150,6 +158,8 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     startAccepting()
   }
 
+  /// Listens on a Unix domain socket. The system creates the file `path`, which must not exist yet.
+  /// It stays when the server stops: remove it before you start another server there.
   public init(path: String,
               inProtocol: InProtocol.Type,
               outProtocol: OutProtocol.Type,
@@ -164,22 +174,17 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       let fd = socket.fd
 
       if fd == -1 {
-          print("TSocketServer: No server socket")
-          throw TTransportError(error: .notOpen, message: "Could not create socket")
+          throw startError("create a socket for", path)
       }
 
-      // wrap it in a file handle so we can get messages from it
+      // wrap it in a file handle, which closes it if this throws
       socketFileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 
-      let bindRes = socket.bind()
-      guard bindRes == 0 else {
-          print("TServerSocket: bind failed")
-          throw TTransportError(error: .notOpen, message: "Could not create socket")
+      guard socket.bind() == 0 else {
+          throw startError("bind to", path)
       }
-      let listenRes = listen(fd, 1024)
-      guard listenRes == 0 else {
-          print("TServerSocket: listen failed")
-          throw TTransportError(error: .notOpen, message: "Could not create socket")
+      guard listen(fd, 1024) == 0 else {
+          throw startError("listen on", path)
       }
 
       startAccepting()

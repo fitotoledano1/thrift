@@ -445,6 +445,19 @@ class TSocketServerTests: XCTestCase {
     }
   }
 
+  func testGivesTheReasonWhenItCannotUseAPath() throws {
+    let used = "/tmp/thrift-\(UUID().uuidString)"
+    defer { unlink(used) }
+    try startServer(path: used)
+    for (path, code) in [(used, EADDRINUSE), ("/no/such/directory/socket", ENOENT),
+                         ("/tmp/" + String(repeating: "a", count: 200), ENAMETOOLONG)] {
+      XCTAssertThrowsError(try startServer(path: path)) {
+        assertCode(of: $0, is: .notOpen)
+        XCTAssertTrue("\($0)".contains(String(cString: strerror(code))), "\($0)")
+      }
+    }
+  }
+
   func testLeavesConnectionsOfOtherFileHandlesAlone() throws {
     let path = "/tmp/thrift-\(UUID().uuidString)"
     defer { unlink(path) }
