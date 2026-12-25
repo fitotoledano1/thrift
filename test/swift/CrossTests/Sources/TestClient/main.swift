@@ -30,12 +30,20 @@ enum Error: Int32 {
 
 class TestClient {
   var client: ThriftTestClient
+  /// For the server's other service, with a protocol that multiplexes.
+  var secondClient: SecondServiceClient?
   var resultCode: Int32 = 0
 
   public init(parameters: TestClientParameters) throws {
     let transport = try TestClient.getTransport(parameters: parameters)  
-    let proto = try TestClient.getProtocol(parameters: parameters, transport: transport)
+    let proto = try TestClient.getProtocol(parameters: parameters, transport: transport,
+                                           serviceName: "ThriftTest")
     client = ThriftTestClient(inoutProtocol: proto)
+    if parameters.multiplex {
+      let secondProto = try TestClient.getProtocol(parameters: parameters, transport: transport,
+                                                   serviceName: "SecondService")
+      secondClient = SecondServiceClient(inoutProtocol: secondProto)
+    }
   }
 
   static func getTransport(parameters: TestClientParameters) throws -> TTransport {
@@ -56,21 +64,25 @@ class TestClient {
     throw ParserError.unsupportedOption
   }
 
-  static func getProtocol(parameters: TestClientParameters, transport: TTransport) throws -> TProtocol {
-    if parameters.proto == .binary {
-      return TBinaryProtocol(on: transport)
-    } 
-
-    if parameters.proto == .compact {
-      return TCompactProtocol(on: transport)
+  static func getProtocol(parameters: TestClientParameters, transport: TTransport,
+                          serviceName: String) throws -> TProtocol {
+    func make<P: TProtocol>(_ proto: P.Type) -> TProtocol {
+      return parameters.multiplex
+        ? TMultiplexedProtocol<P>(on: transport, serviceName: serviceName) : proto.init(on: transport)
     }
 
-    throw ParserError.unsupportedOption
+    switch parameters.proto {
+    case .binary:  return make(TBinaryProtocol.self)
+    case .compact: return make(TCompactProtocol.self)
+    case .json:    return make(TJSONProtocol.self)
+    default:       throw ParserError.unsupportedOption
+    }
   }
 
   func run() throws {
     do {
       try testVoid()
+      try testMultiplexed()
       try testString()
       try testBool()
       try testByte()
@@ -106,6 +118,15 @@ class TestClient {
     try client.testVoid()
   }
 
+  func testMultiplexed() throws {
+    guard let secondClient = secondClient else {
+      return
+    }
+    print("testMultiplexed")
+    if try secondClient.secondtestString(thing: "Swift") != "testString(\"Swift\")" {
+      resultCode |= Error.baseTypes.rawValue
+    }
+  }
 
   func testString1(_ s1: String) throws {
     print("testString(\(s1))")

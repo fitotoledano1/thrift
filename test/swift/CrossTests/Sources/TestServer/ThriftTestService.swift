@@ -384,7 +384,7 @@ class SecondServiceImpl : SecondService {
   /// - Throws: 
   func secondtestString(thing: String) throws -> String {
     print("testString(\"\(thing)\")")
-    return thing
+    return "testString(\"\(thing)\")"
   }
 }
 
