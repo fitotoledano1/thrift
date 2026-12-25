@@ -81,6 +81,15 @@ class TFileTransportTests: XCTestCase {
     XCTAssertEqual(TBinaryProtocol(on: transport).transport.configuration.maxMessageSize, 5)
   }
 
+  func testReadsAFileThatMayOnlyBeRead() throws {
+    try XCTSkipIf(geteuid() == 0, "root may write to every file")
+    try Data([1, 2, 3]).write(to: URL(fileURLWithPath: path))
+    try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: path)
+    let transport = try TFileTransport(filename: path)
+    XCTAssertEqual(try transport.readAll(size: 3), Data([1, 2, 3]))
+    XCTAssertThrowsError(try transport.write(data: Data([4])))
+  }
+
   func testOpeningAMissingFileThrows() {
     try? FileManager.default.removeItem(atPath: path)
     XCTAssertThrowsError(try TFileTransport(filename: path))

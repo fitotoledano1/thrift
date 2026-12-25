@@ -43,10 +43,9 @@ public class TFileTransport: TTransport {
   }
 
   public convenience init(filename: String) throws {
-    // "r+" opens an existing file for reading and writing. The former "rw" is
-    // not a valid fopen mode: the C library ignores the "w" and opens the file
-    // read-only.
-    guard let fileHandle = fopen(filename, "r+") else {
+    // "r+" opens an existing file for reading and writing, and "r" one that the program may only
+    // read, such as a file in an app bundle. Writing to that fails.
+    guard let fileHandle = fopen(filename, "r+") ?? fopen(filename, "r") else {
       throw TTransportError(error: .notOpen)
     }
     self.init(fileHandle: fileHandle)
