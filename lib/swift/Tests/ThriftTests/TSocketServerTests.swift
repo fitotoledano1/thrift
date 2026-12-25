@@ -300,6 +300,23 @@ class TSocketServerTests: XCTestCase {
     }
   }
 
+  func testThePortIsFreeForEveryoneWhoStopsTheServer() throws {
+    let (server, port) = try startServer()
+    run {
+      // The server has no descriptor for this client. It makes a pause before it tries again, and
+      // stop() has to wait for that.
+      let waiting = withFreeDescriptors(1) { () -> Int32 in
+        defer { usleep(200_000) }
+        return connectToLoopback(port: port)
+      }
+      defer { close(waiting) }
+      Thread.detachNewThread { server.stop() }
+      usleep(20_000)
+      server.stop()
+      XCTAssertNoThrow(try self.startServer(port: port))
+    }
+  }
+
   func testLeavesADescriptorAloneThatTheTransportHasClosed() throws {
     let servers = try [
       OwningServer(port: 0, inProtocol: TBinaryProtocol.self, outProtocol: TBinaryProtocol.self,

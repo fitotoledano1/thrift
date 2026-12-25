@@ -191,16 +191,15 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   /// this returns, its port is free again. A client still gets the answer to a call
   /// that the server is working on, and then its connection ends.
   public func stop() {
-    let isRunning: Bool = lock.withLock {
-      defer { isStopped = true }
+    lock.withLock {
+      isStopped = true
       // The next read finds the end of the connection.
       clients.forEach { shutdown($0, Int32(SHUT_RD)) }
-      return !isStopped
     }
-    if isRunning {
-      acceptSource?.cancel()
-      listenerClosed.wait()
-    }
+    acceptSource?.cancel()
+    listenerClosed.wait()
+    // Others can call this as well, now or later.
+    listenerClosed.signal()
   }
 
   /// Accepts a client whenever one is waiting.
