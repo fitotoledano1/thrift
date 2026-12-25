@@ -263,7 +263,8 @@ class TSocketTransportTests: XCTestCase {
     defer { signals.stop() }
     let accepted = expectation(description: "accepted")
     DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
-      for _ in waiting.dropLast() {
+      // One for each of them. The last one still waits, too, and could take the only free place.
+      for _ in waiting {
         close(accept(listener, nil, nil))
       }
       accepted.fulfill()
