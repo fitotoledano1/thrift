@@ -28,7 +28,7 @@ import FoundationNetworking
 
 import Dispatch
 
-public class THTTPSessionTransport: TAsyncTransport {
+public class THTTPSessionTransport: TAsyncTransport, TLendingTransport {
   public class Factory : TAsyncTransportFactory {
     /// Is called for each response, also for one with an error status. The call
     /// fails with the error that it throws.
@@ -114,6 +114,14 @@ public class THTTPSessionTransport: TAsyncTransport {
     let read = responseData.subdata(in: start..<stop)
     responseDataOffset += read.count
     return read
+  }
+
+  func borrow(size: Int) -> Data {
+    return responseData.dropFirst(responseDataOffset).prefix(size)
+  }
+
+  func consume(size: Int) {
+    responseDataOffset += size
   }
   
   public func write(data: Data) throws {

@@ -23,7 +23,7 @@ import Foundation
 /// a message, every struct and every single value has a budget of its own.
 struct TMessageBudget {
   /// How many bytes the current message may still have
-  private var bytesLeft = TConfiguration.defaultMaxMessageSize
+  private(set) var bytesLeft = TConfiguration.defaultMaxMessageSize
   /// The transport, if it reads frames
   private var framed: TFramedTransport?
   /// A message has begun, but not the struct in it.

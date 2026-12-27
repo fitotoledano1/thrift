@@ -28,7 +28,13 @@ import Foundation
 public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
     static let Version: Int = 1
 
-    public var transport: TTransport
+    public var transport: TTransport {
+        didSet {
+            lender = transport as? TLendingTransport
+        }
+    }
+    /// The transport, if it can lend what it has in memory
+    private var lender: TLendingTransport?
     public var recursionDepth: Int = 0 {
         didSet {
             if oldValue == 0 {
@@ -43,8 +49,6 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
     /// Whether the outermost struct has come to its end
     private var isStructComplete = true
 
-    // Temporary buffer used by several methods
-    private var tempBuffer: [UInt8] = [0,0,0,0]
     private var budget = TMessageBudget()
     let keyReading: TKeyReading? = TKeyReading()
     private var contextStack: JSONContextStack = JSONContextStack()
@@ -74,6 +78,7 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
     // MARK: TJSONProtocol Constructor
     public required init(on transport: TTransport) {
         self.transport = transport
+        lender = transport as? TLendingTransport
         currentContext = JSONBaseContext(on: self)
         optionalReader = LookaheadReader(on: self)
     }
@@ -125,33 +130,24 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
      */
     func writeJsonString(bytes: [UInt8]) throws {
         try context.writeConditionalDelimiter()
-        try transport.writeJSONQuote()
 
-        let len: Int = bytes.count
-        for i in 0..<len {
-            if (bytes[i] & 0x00FF >= 0x30) {
-                if (bytes[i] == TJSONProtocolConstants.Backslash[0]) {
-                    try transport.writeJSONBackslash()
-                    try transport.writeJSONBackslash()
-                } else {
-                    try transport.write(data: Data(bytes: [bytes[i]], count: 1))
-                }
+        let backslash = TJSONProtocolConstants.Backslash[0]
+        let table = TJSONProtocolConstants.JsonCharTable
+        var json = TJSONProtocolConstants.Quote
+        json.reserveCapacity(bytes.count + 2)
+        for byte in bytes {
+            // 1 for a character that stands for itself, 0 for one without a short escape
+            let escape = Int(byte) < table.count ? table[Int(byte)] : byte == backslash ? backslash : 1
+            if (escape == 1) {
+                json.append(byte)
+            } else if (escape > 1) {
+                json += [backslash, escape]
             } else {
-                tempBuffer[0] = TJSONProtocolConstants.JsonCharTable[Int(bytes[i])]
-                if (tempBuffer[0] == 1) {
-                    try transport.write(data: Data(bytes: [bytes[i]], count: 1))
-                } else if (tempBuffer[0] > 1) {
-                    try transport.writeJSONBackslash()
-                    try transport.write(data: Data(bytes: [tempBuffer[0]], count: 1))
-                } else {
-                    try transport.writeJSONEscSequences()
-                    tempBuffer[0] = (bytes[i] >> 4).toHexChar()
-                    tempBuffer[1] = (bytes[i]).toHexChar()
-                    try transport.write(data: Data(bytes: [tempBuffer[0], tempBuffer[1]], count:2))
-                }
+                json += TJSONProtocolConstants.EscSequences + [(byte >> 4).toHexChar(), byte.toHexChar()]
             }
         }
-        try transport.writeJSONQuote()
+        json += TJSONProtocolConstants.Quote
+        try transport.write(data: Data(json))
     }
 
     /**
@@ -206,25 +202,13 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
      */
     func writeJsonBase64(bytes: [UInt8]) throws {
         try context.writeConditionalDelimiter()
-        try transport.writeJSONQuote()
 
-        var len = bytes.count
-        var off = 0
-        while (len >= 3) {
-            // Encode 3 bytes at a time
-            TBase64Utils.encode(src: bytes, srcOff: off, len: 3, dst: &tempBuffer, dstOff: 0)
-            try transport.write(data: Data(bytes: tempBuffer, count: 4))
-            off += 3
-            len -= 3
-        }
-
-        if (len > 0) {
-            // Encode remainder
-            TBase64Utils.encode(src: bytes, srcOff: off, len: len, dst: &tempBuffer, dstOff: 0)
-            try transport.write(data: Data(bytes: tempBuffer, count: len + 1))
-        }
-
-        try transport.writeJSONQuote()
+        var json = Data(TJSONProtocolConstants.Quote)
+        json.append(Data(bytes).base64EncodedData())
+        // The protocol leaves out the fill bytes.
+        json.removeLast((3 - bytes.count % 3) % 3)
+        json.append(contentsOf: TJSONProtocolConstants.Quote)
+        try transport.write(data: json)
     }
 
     func writeJsonObjectStart() throws {
@@ -262,6 +246,9 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
         // The first half of a surrogate pair, until the second half has been read.
         var highSurrogate: UInt16?
         while (true) {
+            if (highSurrogate == nil) {
+                try reader.readPlainBytes(into: &bytesResult)
+            }
             var ch: UInt8 = try reader.read()
             let escaped = ch == TJSONProtocolConstants.Backslash[0]
             if (escaped) {
@@ -801,6 +788,25 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
         return byte
     }
 
+    /// Reads the bytes of a string up to its end or the next escape, as far as the transport has
+    /// them in memory.
+    fileprivate func readPlainBytes(into result: inout [UInt8]) throws {
+        guard let lender = lender, budget.bytesLeft > 0 else { return }
+        let quote = TJSONProtocolConstants.Quote[0], backslash = TJSONProtocolConstants.Backslash[0]
+        let count = lender.borrow(size: budget.bytesLeft).withUnsafeBytes { bytes -> Int in
+            var count = 0
+            while (count < bytes.count && bytes[count] != quote && bytes[count] != backslash) {
+                count += 1
+            }
+            result.append(contentsOf: UnsafeRawBufferPointer(rebasing: bytes[..<count]))
+            return count
+        }
+        if (count > 0) {
+            try budget.take(count, in: self)
+            lender.consume(size: count)
+        }
+    }
+
     /// The fewest bytes that a value of a type takes
     private func getMinSerializedSize(_ type: TType) -> Int {
         switch(type) {
@@ -948,6 +954,12 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
                 return byte
             }
             throw TProtocolError(error: .invalidData, message: "Reader does not have data to read")
+        }
+
+        func readPlainBytes(into result: inout [UInt8]) throws {
+            if (!hasData) {
+                try proto.readPlainBytes(into: &result)
+            }
         }
 
         func peek() throws -> UInt8 {
@@ -1175,14 +1187,6 @@ extension TTransport {
 
     func writeJSONQuote() throws {
         try self.write(data: Data(bytes: TJSONProtocolConstants.Quote, count: TJSONProtocolConstants.Quote.count))
-    }
-
-    func writeJSONBackslash() throws {
-        try self.write(data: Data(bytes: TJSONProtocolConstants.Backslash, count: TJSONProtocolConstants.Backslash.count))
-    }
-
-    func writeJSONEscSequences() throws {
-        try self.write(data: Data(bytes: TJSONProtocolConstants.EscSequences, count: TJSONProtocolConstants.EscSequences.count))
     }
 
     func writeJSONLeftBrace() throws {

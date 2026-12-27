@@ -153,7 +153,7 @@ extension TCFSocketTransport: StreamDelegate { }
 
 
 /// TSocketTransport, posix sockets over IPv4 or IPv6, or Unix domain sockets
-public class TSocketTransport : TTransport {
+public class TSocketTransport : TTransport, TLendingTransport {
   /// The most bytes that a read asks the system for at once. A caller that needs
   /// more reads on, so the size that a peer declares for a value takes no memory
   /// before the data arrives.
@@ -396,6 +396,15 @@ public class TSocketTransport : TTransport {
       close()
       throw error
     }
+  }
+
+  func borrow(size: Int) -> Data {
+    // close() leaves readAhead as it is, since another thread can be waiting in read(size:).
+    return socketDescriptor >= 0 ? readAhead.borrow(size: size) : Data()
+  }
+
+  func consume(size: Int) {
+    readAhead.consume(size: size)
   }
 
   public func write(data: Data) throws {
