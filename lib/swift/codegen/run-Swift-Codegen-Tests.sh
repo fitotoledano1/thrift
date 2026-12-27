@@ -48,9 +48,12 @@ skip=" BrokenConstants.thrift "
 
 # The IDL files in this directory are for Swift only. The codegen tests of other
 # languages take every .thrift file in the repository, hence the extension .in.
-mkdir -p "$work/codegen"
+mkdir -p "$work/codegen" "$work/namespaced"
 for idl in "$here"/*.thrift.in; do
   cp "$idl" "$work/codegen/$(basename "$idl" .in)"
+done
+for idl in "$here"/namespaced/*.thrift.in; do
+  cp "$idl" "$work/namespaced/$(basename "$idl" .in)"
 done
 
 targets=()
@@ -71,6 +74,10 @@ done
 # module of its own, with the name of its namespace swift or of the file.
 "$thrift" --gen swift:namespaced,async_clients,debug_descriptions,safe_enums -r \
   -out "$work/Sources" "$work/codegen/CodegenTest.thrift"
+
+# These have types with the same names in different files, so they need modules.
+"$thrift" --gen swift:namespaced,async_clients -r \
+  -out "$work/Sources" "$work/namespaced/Shop.thrift"
 
 mkdir -p "$work/Tests"
 cp -R "$here/CodegenTests" "$work/Tests/"
@@ -97,7 +104,13 @@ tested="$(sed -n 's/^import \(Gen_.*\)$/"\1"/p' "$here"/CodegenTests/*.swift |
   echo "    .target(name: \"Codegen_Base\", dependencies: [$thrift, \"Codegen_Shared\"],"
   echo "      path: \"Sources/Codegen.Base\"),"
   echo "    .target(name: \"CodegenTest\", dependencies: [$thrift, \"Codegen_Base\"]),"
-  echo "    .testTarget(name: \"CodegenTests\", dependencies: [$thrift, \"CodegenTest\", $tested]),"
+  for target in Feed Tweet user; do
+    echo "    .target(name: \"$target\", dependencies: [$thrift]),"
+  done
+  echo "    .target(name: \"Codegen_Shop\", dependencies: [$thrift, \"Feed\", \"Tweet\", \"user\"],"
+  echo "      path: \"Sources/Codegen.Shop\"),"
+  echo "    .testTarget(name: \"CodegenTests\", dependencies: [$thrift, \"CodegenTest\","
+  echo "      \"Codegen_Shop\", $tested]),"
   echo '  ]'
   echo ')'
 } > "$work/Package.swift"

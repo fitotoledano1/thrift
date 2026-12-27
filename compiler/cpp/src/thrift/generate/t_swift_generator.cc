@@ -266,6 +266,21 @@ public:
     return maybe_escape_identifier(name);
   }
 
+  /** Whether the types of a program are in the module that this program is generated for. */
+  bool in_same_module(const t_program* program) {
+    return !namespaced_ || program == nullptr || module_name(program) == module_name(program_);
+  }
+
+  /**
+   * Whether Swift takes the name of a module for a type: one that the IDL declares, such as Order
+   * in Order.thrift, or a struct of the C library. Then it finds nothing with the module in front.
+   */
+  bool type_hides_module(const string& module) {
+    static const std::set<string> c_structs = {"entry", "group", "linger", "option", "passwd",
+                                               "stat", "timezone", "tm", "user"};
+    return declared_types_.count(module) != 0 || c_structs.count(module) != 0;
+  }
+
 private:
 
   void block_open(ostream& out) {
@@ -440,8 +455,10 @@ private:
     }
     const t_program* program = type->get_program();
     const vector<t_program*>& imported = program_->get_includes();
-    if (namespaced_ && program != nullptr && program != program_
-        && std::find(imported.begin(), imported.end(), program) == imported.end()) {
+    if (!in_same_module(program)
+        && std::none_of(imported.begin(), imported.end(), [this, program](t_program* include) {
+             return module_name(include) == module_name(program);
+           })) {
       return "";
     }
     return name;
@@ -512,10 +529,8 @@ void t_swift_generator::init_generator() {
   string module = get_real_swift_module(program_);
   string out_dir = get_out_dir();
   string module_path = out_dir;
-  string name = program_name_;
   if (namespaced_ && !module.empty()) {
     module_path = module_path + "/" + module;
-    name = module;
   }
   MKDIR(module_path.c_str());
 
@@ -528,7 +543,7 @@ void t_swift_generator::init_generator() {
   recursive_fields_ = recursive_fields;
 
   // we have a .swift declarations file...
-  string f_decl_name = name + ".swift";
+  string f_decl_name = program_name_ + ".swift";
   string f_decl_fullname = module_path + "/" + f_decl_name;
   f_decl_.open(f_decl_fullname.c_str());
 
@@ -537,7 +552,7 @@ void t_swift_generator::init_generator() {
   f_decl_ << swift_imports() << swift_thrift_imports() << '\n';
 
   // ...and a .swift implementation extensions file
-  string f_impl_name = name + "+Exts.swift";
+  string f_impl_name = program_name_ + "+Exts.swift";
   string f_impl_fullname = module_path + "/" + f_impl_name;
   f_impl_.open(f_impl_fullname.c_str());
 
@@ -565,9 +580,11 @@ string t_swift_generator::swift_imports() {
   }
 
   if (namespaced_) {
-    const vector<t_program*>& program_includes = program_->get_includes();
-    for (auto program_include : program_includes) {
-      includes << "import " << module_name(program_include) << '\n';
+    std::set<string> modules;
+    for (t_program* program_include : program_->get_includes()) {
+      if (!in_same_module(program_include) && modules.insert(module_name(program_include)).second) {
+        includes << "import " << module_name(program_include) << '\n';
+      }
     }
   }
   includes << '\n';
@@ -2111,7 +2128,8 @@ void t_swift_generator::generate_swift_service_client(ostream& out, t_service* t
 
     // Inherit from ParentClient
     t_service* parent = tservice->get_extends();
-    out << " : " << ((parent == nullptr) ? "TClient" : parent->get_name() + "Client");
+    out << " : "
+        << (parent == nullptr ? "TClient" : qualified_name(parent, parent->get_name() + "Client"));
     out <<  " /* , " << tservice->get_name() << " */";
     block_open(out);
     out << '\n';
@@ -2156,7 +2174,10 @@ void t_swift_generator::generate_swift_service_client_async(ostream& out, t_serv
     // Inherit from ParentClient
     t_service* parent = tservice->get_extends();
 
-    out << " : " << ((parent == nullptr) ? "T" :  parent->get_name()) + "AsyncClient<Protocol, Factory>";
+    out << " : "
+        << (parent == nullptr ? "TAsyncClient"
+                              : qualified_name(parent, parent->get_name() + "AsyncClient"))
+        << "<Protocol, Factory>";
     out <<  " /* , " << tservice->get_name() << " */";
 
     block_open(out);
@@ -3001,11 +3022,11 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
 
 /**
  * The name of a declaration generated for ttype, with its module if that is
- * another one.
+ * another one and Swift can find it.
  */
 string t_swift_generator::qualified_name(const t_type* ttype, const string& name) {
   const t_program* program = ttype->get_program();
-  if (namespaced_ && program != program_) {
+  if (!in_same_module(program) && !type_hides_module(module_name(program))) {
     return module_name(program) + "." + name;
   }
   return name;
@@ -3346,7 +3367,7 @@ void t_swift_generator::find_declared_types(t_program* program, std::set<t_progr
     names.insert(tservice->get_name());
   }
   declared_types_.insert(names.begin(), names.end());
-  if (!namespaced_ || program == program_) {
+  if (in_same_module(program)) {
     module_types_.insert(names.begin(), names.end());
   }
   for (t_program* include : program->get_includes()) {
