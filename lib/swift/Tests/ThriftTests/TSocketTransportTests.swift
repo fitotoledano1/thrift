@@ -128,6 +128,30 @@ class TSocketTransportTests: XCTestCase {
     XCTAssertTrue(try transport.isOpen())
   }
 
+  #if os(Linux)
+  // Other systems have no option that ends a connection as quickly.
+  func testIsNotOpenOnceTheSystemHasGivenUpTheConnection() throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    defer { close(listener) }
+    transport = try TSocketTransport(hostname: "127.0.0.1", port: port)
+    let server = accept(listener, nil, nil)
+    defer { close(server) }
+
+    // The server does not take what the client sends.
+    var milliseconds: UInt32 = 100
+    setsockopt(transport.socketDescriptor, Int32(IPPROTO_TCP), TCP_USER_TIMEOUT, &milliseconds,
+               socklen_t(MemoryLayout<UInt32>.size))
+    let bytes = [UInt8](repeating: 0, count: 1 << 16)
+    while send(transport.socketDescriptor, bytes, bytes.count, Int32(MSG_DONTWAIT)) > 0 { }
+
+    XCTAssertThrowsError(try transport.read(size: 1)) {
+      assertCode(of: $0, is: .notOpen)
+      XCTAssertTrue("\($0)".contains(String(cString: strerror(ETIMEDOUT))), "\($0)")
+    }
+    XCTAssertFalse(try transport.isOpen())
+  }
+  #endif
+
   func testIsNotOpenOnceThePeerHasEndedTheConnection() throws {
     close(peer)
     peer = -1
@@ -141,6 +165,22 @@ class TSocketTransportTests: XCTestCase {
       assertCode(of: $0, is: .timedOut)
     }
     XCTAssertFalse(try transport.isOpen())
+  }
+
+  func testSignalsDoNotPutTheTimeoutOff() throws {
+    for call in [{ _ = try $0.read(size: 1) }, { try $0.write(data: Data(count: 16 << 20)) }]
+      as [(TSocketTransport) throws -> Void] {
+      tearDown()
+      setUp()
+      transport.timeout = 0.2
+      let signals = SignalSender(to: pthread_self())
+      // Without an end, a call that starts to count again after each signal would hang.
+      DispatchQueue.global().asyncAfter(deadline: .now() + 2) { signals.stop() }
+      let start = Date()
+      XCTAssertThrowsError(try call(transport)) { assertCode(of: $0, is: .timedOut) }
+      XCTAssertLessThan(Date().timeIntervalSince(start), 1)
+      signals.stop()
+    }
   }
 
   func testWriteThrowsOnceThePeerHasClosed() throws {
@@ -236,6 +276,17 @@ class TSocketTransportTests: XCTestCase {
     }
   }
 
+  func testConnectGivesTheReasonWhenItCannotCreateASocket() throws {
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    defer { close(listener) }
+    try withFreeDescriptors(0) {
+      XCTAssertThrowsError(try TSocketTransport(hostname: "127.0.0.1", port: port)) {
+        assertCode(of: $0, is: .notOpen)
+        XCTAssertTrue("\($0)".contains(String(cString: strerror(EMFILE))), "\($0)")
+      }
+    }
+  }
+
   func testConnectWithATimeoutGivesABlockingSocket() throws {
     let (listener, port) = try listenOnLoopback(AF_INET)
     defer { close(listener) }
@@ -263,7 +314,8 @@ class TSocketTransportTests: XCTestCase {
     defer { signals.stop() }
     let accepted = expectation(description: "accepted")
     DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
-      for _ in waiting.dropLast() {
+      // One for each of them. The last one still waits, too, and could take the only free place.
+      for _ in waiting {
         close(accept(listener, nil, nil))
       }
       accepted.fulfill()
@@ -309,6 +361,15 @@ class TSocketTransportTests: XCTestCase {
   func testConnectRejectsAPathThatIsTooLong() {
     let path = "/tmp/" + String(repeating: "a", count: 200)
     XCTAssertThrowsError(try TSocketTransport(path: path)) { assertCode(of: $0, is: .notOpen) }
+  }
+
+  func testConnectRejectsAPathThatIsEmptyOrHasAZeroByte() {
+    for path in ["", "\0name", "/tmp/a\0b"] {
+      XCTAssertThrowsError(try TSocketTransport(path: path), path.debugDescription) {
+        assertCode(of: $0, is: .notOpen)
+        XCTAssertTrue("\($0)".contains(String(cString: strerror(EINVAL))), "\($0)")
+      }
+    }
   }
 
   func testFailedConnectToAPathGivesTheReasonAndClosesTheSocket() {

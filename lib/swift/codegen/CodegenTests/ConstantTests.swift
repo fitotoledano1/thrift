@@ -24,6 +24,12 @@ import XCTest
 
 /// Constants have exactly the value that the IDL gives them.
 final class ConstantTests: XCTestCase {
+  func testConstantsDoNotHideTypes() {
+    XCTAssertEqual(data, "text")
+    XCTAssertEqual(int32, 5)
+    XCTAssertEqual(Double_, 6)
+  }
+
   func testContainers() {
     XCTAssertEqual(INTEGERS, [1, -2, 2147483647])
     XCTAssertEqual(TYPEDEF_INTEGERS, [3, 4])

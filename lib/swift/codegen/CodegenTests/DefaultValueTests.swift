@@ -84,6 +84,14 @@ final class DefaultValueTests: XCTestCase {
     XCTAssertEqual(holder.values.text, "hey")
   }
 
+  func testStructsInStructsThatTheDataLeavesOut() throws {
+    let nothing = TBinaryProtocol(on: TMemoryBufferTransport(readBuffer: Data([0])))
+    let read = try Nested4.read(from: nothing)
+    XCTAssertEqual(read, .thriftDefault)
+    XCTAssertEqual(read.a.b.a.b, Nested0(number: 0, text: "x"))
+    XCTAssertFalse(read.a.b === read.b.b)
+  }
+
   func testConstants() {
     assertDefaults(ONLY_DEFAULTS)
     XCTAssertEqual(ONLY_DEFAULTS, DefaultValues(noDefault: 0))

@@ -30,34 +30,43 @@ class TestServer {
       return
     }
     
-    let service = ThriftTestImpl()
-    let processor = ThriftTestProcessor(service: service)
-    
-    
-    switch (parameters.proto, parameters.transport, parameters.domainSocket) {
-    case (.binary, .buffered, .none):
-      let proto = TBinaryProtocol.self
+    let processor = ThriftTestProcessor(service: ThriftTestImpl())
+    guard parameters.multiplex else {
+      return try serve(processor, parameters)
+    }
+    // A client that does not multiplex gets the default processor.
+    let multiplexed = MultiplexedProcessor(defaultProcessor: processor)
+    multiplexed.register(processor: processor, for: "ThriftTest")
+    multiplexed.register(processor: SecondServiceProcessor(service: SecondServiceImpl()),
+                         for: "SecondService")
+    try serve(multiplexed, parameters)
+  }
+
+  private func serve<Processor: TProcessor>(_ processor: Processor,
+                                            _ parameters: TestServerParameters) throws {
+    switch parameters.proto {
+    case .binary:
+      try serve(processor, TBinaryProtocol.self, parameters)
+    case .compact:
+      try serve(processor, TCompactProtocol.self, parameters)
+    case .json:
+      try serve(processor, TJSONProtocol.self, parameters)
+    default:
+      throw ParserError.unsupportedOption
+    }
+  }
+
+  private func serve<Processor: TProcessor, P: TProtocol>(_ processor: Processor,
+                                                          _ proto: P.Type,
+                                                          _ parameters: TestServerParameters) throws {
+    switch (parameters.transport, parameters.domainSocket) {
+    case (.buffered, .none):
       server = try TSocketServer(port: parameters.port!, inProtocol: proto, outProtocol: proto, processor: processor)
-    case (.binary, .framed, .none):
-      let proto = TBinaryProtocol.self
+    case (.framed, .none):
       server = try TFramedSocketServer(port: parameters.port!, inProtocol: proto, outProtocol: proto, processor: processor)
-    case (.compact, .buffered, .none):
-      let proto = TCompactProtocol.self
-      server = try TSocketServer(port: parameters.port!, inProtocol: proto, outProtocol: proto, processor: processor)
-    case (.compact, .framed, .none):
-      let proto = TCompactProtocol.self
-      server = try TFramedSocketServer(port: parameters.port!, inProtocol: proto, outProtocol: proto, processor: processor)
-    case (.binary, .buffered, .some(let domainSocket)):
-      let proto = TBinaryProtocol.self
+    case (.buffered, .some(let domainSocket)):
       server = try TSocketServer(path: domainSocket, inProtocol: proto, outProtocol: proto, processor: processor)
-    case (.binary, .framed, .some(let domainSocket)):
-      let proto = TBinaryProtocol.self
-      server = try TFramedSocketServer(path: domainSocket, inProtocol: proto, outProtocol: proto, processor: processor)
-    case (.compact, .buffered, .some(let domainSocket)):
-      let proto = TCompactProtocol.self
-      server = try TSocketServer(path: domainSocket, inProtocol: proto, outProtocol: proto, processor: processor)
-    case (.compact, .framed, .some(let domainSocket)):
-      let proto = TCompactProtocol.self
+    case (.framed, .some(let domainSocket)):
       server = try TFramedSocketServer(path: domainSocket, inProtocol: proto, outProtocol: proto, processor: processor)
     default:
       throw ParserError.unsupportedOption

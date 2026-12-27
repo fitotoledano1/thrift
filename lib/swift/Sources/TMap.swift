@@ -141,13 +141,13 @@ public struct TMap<Key : TSerializable & Hashable, Value : TSerializable & Hasha
 
     var map = TMap()
     var entriesWithNaN = [Int: (key: Key, value: Value)]()
+    let reading = TKeyReading.of(proto)
     for _ in 0..<size {
-      let key = try Key.read(from: proto)
-      if Key.self == String.self {
-        try (key as? String)?.checkCombiningMarks()
-      }
+      let numberOfNaNs = reading.numberOfNaNs
+      let key: Key = try reading.read(from: proto)
+      let nanKey = try reading.nanKey(of: key, since: numberOfNaNs)
       let value = try Value.read(from: proto)
-      if let nanKey = key.nanKey {
+      if let nanKey = nanKey {
         entriesWithNaN[nanKey] = (key, value)
       } else {
         map.storage[key] = value

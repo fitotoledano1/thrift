@@ -74,11 +74,31 @@ class TFileTransportTests: XCTestCase {
     }
   }
 
+  func testAReadThatFailsIsNotTheEndOfTheFile() throws {
+    try Data([1, 2, 3]).write(to: URL(fileURLWithPath: path))
+    let transport = TFileTransport(fileHandle: try XCTUnwrap(fopen(path, "a")))
+    for read in [transport.read, transport.readAll] {
+      XCTAssertThrowsError(try read(1)) {
+        assertCode(of: $0, is: .unknown)
+        XCTAssertTrue("\($0)".contains(String(cString: strerror(EBADF))), "\($0)")
+      }
+    }
+  }
+
   func testConfigurationCanBeSet() throws {
     let transport = try TFileTransport(filename: path)
     XCTAssertEqual(transport.configuration.maxMessageSize, TConfiguration.defaultMaxMessageSize)
     transport.configuration.maxMessageSize = 5
     XCTAssertEqual(TBinaryProtocol(on: transport).transport.configuration.maxMessageSize, 5)
+  }
+
+  func testReadsAFileThatMayOnlyBeRead() throws {
+    try XCTSkipIf(geteuid() == 0, "root may write to every file")
+    try Data([1, 2, 3]).write(to: URL(fileURLWithPath: path))
+    try FileManager.default.setAttributes([.posixPermissions: 0o400], ofItemAtPath: path)
+    let transport = try TFileTransport(filename: path)
+    XCTAssertEqual(try transport.readAll(size: 3), Data([1, 2, 3]))
+    XCTAssertThrowsError(try transport.write(data: Data([4])))
   }
 
   func testOpeningAMissingFileThrows() {

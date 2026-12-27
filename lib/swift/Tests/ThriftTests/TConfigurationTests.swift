@@ -136,13 +136,32 @@ class TConfigurationTests: XCTestCase {
       _ = try proto.readMessageBegin()
       assertSizeLimit(try readStruct(from: proto), "\(proto)")
 
-      // It starts again after an error, too. TJSONProtocol needs a new message for that.
+      // It starts again after an error, too.
       transport.clear()
       try writeStruct(strings: 20, to: proto)
       turnAround()
-      if !(proto is TJSONProtocol) {
-        XCTAssertNoThrow(try readStruct(from: proto), "\(proto)")
+      XCTAssertNoThrow(try readStruct(from: proto), "\(proto)")
+    }
+  }
+
+  func testMessageSizeCountsAnException() throws {
+    transport.configuration.maxMessageSize = 1000
+    for proto in protocols {
+      transport.clear()
+      try proto.writeMessageBegin(name: "f", type: .exception, sequenceID: 1)
+      try proto.writeStructBegin(name: "")
+      // The library does not know this field.
+      try proto.writeFieldBegin(name: "", type: .struct, fieldID: 9)
+      try writeStruct(strings: 1, to: proto)
+      try proto.writeFieldEnd()
+      for _ in 1...100 {
+        try proto.writeFieldValue("0123456789", name: "", type: .string, id: 1)
       }
+      try proto.writeFieldStop()
+      try proto.writeStructEnd()
+      try proto.writeMessageEnd()
+      turnAround()
+      assertSizeLimit(try proto.readResultMessageBegin(name: "f", sequenceID: 1), "\(proto)")
     }
   }
 

@@ -24,11 +24,11 @@ import XCTest
 
 /// What generated clients do with the replies of a server.
 final class ClientTests: XCTestCase {
-  /// The header of a reply; the defaults are right for a call of `notifications()`.
+  /// The header of a reply; the defaults are right for a first call of `notifications()`.
   private struct Header {
     var name = "notifications"
     var type = TMessageType.reply
-    var sequenceID: Int32 = 0
+    var sequenceID: Int32 = 1
   }
 
   private let factories: [(TTransport) -> TProtocol] = [
@@ -54,7 +54,7 @@ final class ClientTests: XCTestCase {
       let replies = TMemoryBufferTransport()
       let server = makeProtocol(replies)
       try answer(server)
-      try writeReply(Header(), to: server)
+      try writeReply(Header(sequenceID: 2), to: server)
 
       let transport = TMemoryBufferTransport(readBuffer: replies.writeBuffer)
       let client = OnewayServiceClient(inoutProtocol: makeProtocol(transport))
@@ -74,7 +74,7 @@ final class ClientTests: XCTestCase {
 
   func testReplyToAnotherCall() throws {
     try assertFirstCallFails(with: TApplicationError(error: .badSequenceId)) {
-      try writeReply(Header(sequenceID: 1), to: $0)
+      try writeReply(Header(sequenceID: 0), to: $0)
     }
   }
 
@@ -90,9 +90,29 @@ final class ClientTests: XCTestCase {
     // A server that cannot read the name of the function answers without it.
     for name in ["notifications", ""] {
       try assertFirstCallFails(with: TApplicationError(error: .protocolError)) {
-        try $0.writeException(messageName: name, sequenceID: 0,
+        try $0.writeException(messageName: name, sequenceID: 1,
                               ex: TApplicationError(error: .protocolError))
       }
     }
+  }
+
+  func testClientCountsItsMessages() throws {
+    let transport = TMemoryBufferTransport()
+    let client = OnewayServiceClient(inoutProtocol: TBinaryProtocol(on: transport))
+
+    try client.notify(text: "a")
+    // There is no reply to read.
+    XCTAssertThrowsError(try client.notifications())
+    client.sequenceID = .max
+    try client.notify(text: "b")
+
+    let sent = TBinaryProtocol(on: TMemoryBufferTransport(readBuffer: transport.writeBuffer))
+    var sequenceIDs = [Int32]()
+    for _ in 0..<3 {
+      sequenceIDs.append(try sent.readMessageBegin().2)
+      try sent.skip(type: .struct)
+      try sent.readMessageEnd()
+    }
+    XCTAssertEqual(sequenceIDs, [1, 2, .min])
   }
 }

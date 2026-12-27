@@ -138,6 +138,46 @@ class TProtocolTests: XCTestCase {
     }
   }
 
+  func testLongRunsOfCombiningMarksInsideOfAKeyAreNotHashed() throws {
+    let text = "a" + String(repeating: "\u{301}\u{323}", count: 5000)
+    let inKeys: [(TProtocol) throws -> Void] = [
+      { try $0.writeSetBegin(elementType: .list, size: 1) },
+      { try $0.writeMapBegin(keyType: .list, valueType: .i32, size: 1) },
+      { try $0.writeSetBegin(elementType: .map, size: 1)
+        try $0.writeMapBegin(keyType: .i32, valueType: .list, size: 1)
+        try $0.write(1 as Int32) }
+    ]
+    let reads: [(TProtocol) throws -> Void] = [
+      { _ = try TSet<TList<String>>.read(from: $0) },
+      { _ = try TMap<TList<String>, Int32>.read(from: $0) },
+      { _ = try TSet<TMap<Int32, TList<String>>>.read(from: $0) }
+    ]
+    let protocols: [() -> TProtocol] = [
+      { TBinaryProtocol(on: self.transport) }, { TCompactProtocol(on: self.transport) },
+      { TJSONProtocol(on: self.transport) },
+      { TMultiplexedProtocol<TBinaryProtocol>(on: self.transport, serviceName: "a") },
+      { TProtocolDecorator(proto: TCompactProtocol(on: self.transport)) }
+    ]
+    for makeProtocol in protocols {
+      for (begin, read) in zip(inKeys, reads) {
+        transport.clear()
+        let proto = makeProtocol()
+        try begin(proto)
+        try TList<String>([text]).write(to: proto)
+        turnAround()
+        XCTAssertThrowsError(try read(makeProtocol()), "\(proto)") { error in
+          XCTAssertTrue("\(error)".contains("combining marks"), "\(proto) \(error)")
+        }
+      }
+      // The value of a map is not a key.
+      transport.clear()
+      let map: TMap<String, TList<String>> = ["a": [text]]
+      try map.write(to: makeProtocol())
+      turnAround()
+      XCTAssertEqual(try TMap<String, TList<String>>.read(from: makeProtocol()), map)
+    }
+  }
+
   /// Passes a value through all protocols, one after the other, and checks that none of them
   /// reads a value from input that ends too early.
   private func assertRoundTrip<T: TSerializable & Equatable>(_ value: T,
@@ -177,6 +217,50 @@ class TProtocolTests: XCTestCase {
     try assertRoundTrip(TMap<UUID, String>([UUID(): "text"]))
   }
 
+  func testStructAsksForItsFieldIdsOnce() throws {
+    CountingStruct.requests = 0
+    try CountingStruct().write(to: TBinaryProtocol(on: transport))
+    XCTAssertEqual(CountingStruct.requests, 1)
+    XCTAssertEqual(transport.writeBuffer, Data([3, 0, 1, 7, 3, 0, 2, 8, 3, 0, 3, 9, 0]))
+  }
+
+  func testStructsOutsideOfAMessageAfterAnError() throws {
+    let value = ErrorStruct("a")
+    for proto in protocols {
+      transport.clear()
+      try value.write(to: proto)
+      let good = transport.writeBuffer
+      for size in 0..<good.count {
+        transport.reset(readBuffer: good.prefix(size))
+        XCTAssertThrowsError(try ErrorStruct.read(from: proto), "\(proto) \(size)")
+        transport.reset(readBuffer: good)
+        XCTAssertEqual(try ErrorStruct.read(from: proto), value, "\(proto) \(size)")
+      }
+
+      // The limit ends the struct in the middle.
+      transport.configuration.recursionLimit = 1
+      XCTAssertThrowsError(try ErrorStruct("a", inside: true).write(to: proto), "\(proto)")
+      transport.configuration.recursionLimit = 64
+      transport.clear()
+      try value.write(to: proto)
+      XCTAssertEqual(transport.writeBuffer, good, "\(proto)")
+
+      // A struct in a list belongs to the list.
+      transport.clear()
+      let list: TList<ErrorStruct> = [value, value]
+      try list.write(to: proto)
+      turnAround()
+      XCTAssertEqual(try TList<ErrorStruct>.read(from: proto), list, "\(proto)")
+    }
+  }
+
+  func testStructWithoutTheNamesOfItsPropertiesIsNotWritten() throws {
+    // As if its module had been built without them
+    XCTAssertThrowsError(try NamelessStruct().write(to: TBinaryProtocol(on: transport))) {
+      XCTAssertTrue("\($0)".contains("NamelessStruct"), "\($0)")
+    }
+  }
+
   func testReadsTheNextReplyAfterAnException() throws {
     for proto in protocols {
       try proto.writeException(messageName: "f", sequenceID: 1,
@@ -200,6 +284,78 @@ class TProtocolTests: XCTestCase {
     let header = transport.writeBuffer.count
     try TList<Bool>([true]).write(to: proto)
     XCTAssertEqual(transport.writeBuffer.dropFirst(header), Data([0x12, 0x01]))
+  }
+
+  func testErrorsOfTheTransportCanBeToldApart() {
+    let broken = BrokenTransport()
+    for proto in [TBinaryProtocol(on: broken), TCompactProtocol(on: broken)] as [TProtocol] {
+      for call in [{ _ = try proto.readMessageBegin() }, { try proto.write("text") },
+                   { try proto.write(UUID()) }] as [() throws -> Void] {
+        XCTAssertThrowsError(try call(), "\(proto)") { error in
+          let underlying = (error as? TProtocolError)?.underlyingError
+          guard case .notOpen? = (underlying as? TTransportError)?.error else {
+            return XCTFail("\(proto): \(error)")
+          }
+        }
+      }
+    }
+  }
+}
+
+/// A struct with an exception in it, or with another one of these
+private struct ErrorStruct: TSerializable, Hashable {
+  static let thriftType = TType.struct
+  let error: TApplicationError
+  let isInside: Bool
+
+  init(_ message: String, inside isInside: Bool = false) {
+    error = TApplicationError(error: .internalError, message: message)
+    self.isInside = isInside
+  }
+
+  static func read(from proto: TProtocol) throws -> ErrorStruct {
+    return ErrorStruct(try TApplicationError.read(from: proto).message ?? "")
+  }
+
+  func write(to proto: TProtocol) throws {
+    guard isInside else {
+      return try error.write(to: proto)
+    }
+    try proto.incrementRecursionDepth()
+    defer { proto.decrementRecursionDepth() }
+    try proto.writeStructBegin(name: "")
+    try proto.writeFieldValue(error, name: "", type: .struct, id: 1)
+    try proto.writeFieldStop()
+    try proto.writeStructEnd()
+  }
+}
+
+/// Knows how often it was asked for the ids of its fields. Generated code builds them each time.
+private struct CountingStruct: TStruct {
+  static var requests = 0
+  static var fieldIds: [String: Int32] {
+    requests += 1
+    return ["a": 1, "b": 2, "c": 3]
+  }
+  static var structName: String { return "S" }
+
+  var a: Int8 = 7
+  var b: Int8 = 8
+  var c: Int8 = 9
+
+  static func read(from proto: TProtocol) throws -> CountingStruct {
+    throw TProtocolError(error: .notImplemented)
+  }
+}
+
+private struct NamelessStruct: TStruct {
+  static let fieldIds: [String: Int32] = ["a": 1]
+  static let structName = "S"
+
+  var other: Int8 = 7
+
+  static func read(from proto: TProtocol) throws -> NamelessStruct {
+    throw TProtocolError(error: .notImplemented)
   }
 }
 

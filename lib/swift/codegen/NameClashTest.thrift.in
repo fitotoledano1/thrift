@@ -73,7 +73,8 @@ struct Members {
   7: i32 lhs,
   8: i32 proto,
   9: i32 read,
-  10: i32 thriftType
+  10: i32 thriftType,
+  11: string hashValue
 }
 
 struct Descriptions {
@@ -117,7 +118,8 @@ const string data = "x"
 service Arguments {
   i32 call(1: i32 args, 2: i32 outProtocol, 3: i32 inProtocol, 4: i32 result, 5: i32 send_call,
            6: i32 recv_call, 7: i32 transport, 8: i32 proto, 9: i32 factory, 10: i32 completion,
-           11: i32 error, 12: i32 _outProtocol) throws (1: Error result, 2: Result error),
+           11: i32 error, 12: i32 _outProtocol,
+           13: i32 sequenceID) throws (1: Error result, 2: Result error),
   Void nothing(1: Data data, 2: String string) throws (1: Error outProtocol),
-  oneway void notify(1: Bool completion)
+  oneway void notify(1: Bool completion, 2: string hashValue)
 }

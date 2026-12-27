@@ -63,6 +63,12 @@ final class KeywordTests: XCTestCase {
     XCTAssertEqual(read.func, .`self`)
   }
 
+  func testStructWithAFieldCalledSelfCanBeHashed() {
+    var other = value()
+    other.`self` = "x"
+    XCTAssertEqual(Set([value(), value(), other]), [value(), other])
+  }
+
   func testUnion() throws {
     for union in [`switch`.return(val: 1), .`self`(val: "x"), .`init`(val: value()),
                   .case(val: .`init`), .`Type`(val: 5), .`Protocol`(val: 6)] {

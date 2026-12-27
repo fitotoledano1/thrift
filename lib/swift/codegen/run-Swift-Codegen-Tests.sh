@@ -48,9 +48,12 @@ skip=" BrokenConstants.thrift "
 
 # The IDL files in this directory are for Swift only. The codegen tests of other
 # languages take every .thrift file in the repository, hence the extension .in.
-mkdir -p "$work/codegen"
+mkdir -p "$work/codegen" "$work/namespaced"
 for idl in "$here"/*.thrift.in; do
   cp "$idl" "$work/codegen/$(basename "$idl" .in)"
+done
+for idl in "$here"/namespaced/*.thrift.in; do
+  cp "$idl" "$work/namespaced/$(basename "$idl" .in)"
 done
 
 targets=()
@@ -72,6 +75,10 @@ done
 "$thrift" --gen swift:namespaced,async_clients,debug_descriptions,safe_enums -r \
   -out "$work/Sources" "$work/codegen/CodegenTest.thrift"
 
+# These have types with the same names in different files, so they need modules.
+"$thrift" --gen swift:namespaced,async_clients -r \
+  -out "$work/Sources" "$work/namespaced/Shop.thrift"
+
 mkdir -p "$work/Tests"
 cp -R "$here/CodegenTests" "$work/Tests/"
 # The tests need the generated modules that they import.
@@ -87,15 +94,23 @@ tested="$(sed -n 's/^import \(Gen_.*\)$/"\1"/p' "$here"/CodegenTests/*.swift |
   echo "  dependencies: [.package(path: \"$root/lib/swift\")],"
   echo '  targets: ['
   thrift='.product(name: "Thrift", package: "swift")'
+  # An app can be built without the names of its properties, to make it smaller.
+  settings='swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-reflection-metadata"])]'
   for target in "${targets[@]}"; do
-    echo "    .target(name: \"$target\", dependencies: [$thrift]),"
+    echo "    .target(name: \"$target\", dependencies: [$thrift], $settings),"
   done
   echo "    .target(name: \"Codegen_Shared\", dependencies: [$thrift],"
   echo "      path: \"Sources/Codegen.Shared\"),"
   echo "    .target(name: \"Codegen_Base\", dependencies: [$thrift, \"Codegen_Shared\"],"
   echo "      path: \"Sources/Codegen.Base\"),"
   echo "    .target(name: \"CodegenTest\", dependencies: [$thrift, \"Codegen_Base\"]),"
-  echo "    .testTarget(name: \"CodegenTests\", dependencies: [$thrift, \"CodegenTest\", $tested]),"
+  for target in Feed Tweet user; do
+    echo "    .target(name: \"$target\", dependencies: [$thrift]),"
+  done
+  echo "    .target(name: \"Codegen_Shop\", dependencies: [$thrift, \"Feed\", \"Tweet\", \"user\"],"
+  echo "      path: \"Sources/Codegen.Shop\"),"
+  echo "    .testTarget(name: \"CodegenTests\", dependencies: [$thrift, \"CodegenTest\","
+  echo "      \"Codegen_Shop\", $tested]),"
   echo '  ]'
   echo ')'
 } > "$work/Package.swift"

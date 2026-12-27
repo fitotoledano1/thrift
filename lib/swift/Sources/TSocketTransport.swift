@@ -162,6 +162,9 @@ public class TSocketTransport : TTransport {
   /// The socket, or -1 once the transport is closed.
   public var socketDescriptor: Int32
 
+  /// The socket that the transport was created with, also once it is closed.
+  let originalDescriptor: Int32
+
   /// The limits for what the protocols read from this transport.
   public var configuration = TConfiguration()
 
@@ -180,6 +183,7 @@ public class TSocketTransport : TTransport {
   /// - parameter socketDescriptor: posix socket descriptor (Int32)
   public init(socketDescriptor: Int32) {
     self.socketDescriptor = socketDescriptor
+    originalDescriptor = socketDescriptor
   }
   
   
@@ -213,10 +217,10 @@ public class TSocketTransport : TTransport {
     var next: UnsafeMutablePointer<addrinfo>? = first
     while let address = next?.pointee, sock < 0 {
       let candidate = socket(address.ai_family, address.ai_socktype, address.ai_protocol)
-      TSocketTransport.sendWithoutDelay(on: candidate)
       code = candidate >= 0
         ? TSocketTransport.connect(candidate, address, timeout: connectTimeout) : errno
       if code == 0 {
+        TSocketTransport.sendWithoutDelay(on: candidate)
         sock = candidate
       } else if candidate >= 0 {
         _ = Sys.close(candidate)
@@ -251,20 +255,59 @@ public class TSocketTransport : TTransport {
   }
 
   private static func waitForConnection(_ descriptor: Int32, timeout: TimeInterval) -> Int32 {
-    let end = ProcessInfo.processInfo.systemUptime + timeout
-    var event = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+    let end = timeout > 0 ? ProcessInfo.processInfo.systemUptime + timeout : nil
+    var code = wait(for: POLLOUT, on: descriptor, until: end)
+    if code == 0 {
+      var length = socklen_t(MemoryLayout<Int32>.size)
+      getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &length)
+    }
+    return code
+  }
+
+  /// Waits until `descriptor` is ready for `event`, but not longer than until the system uptime
+  /// `end`. Returns 0, or the error if that fails.
+  private static func wait(for event: Int32, on descriptor: Int32,
+                           until end: TimeInterval?) -> Int32 {
+    var request = pollfd(fd: descriptor, events: Int16(event), revents: 0)
     var ready: Int32
     repeat {
-      let left = (end - ProcessInfo.processInfo.systemUptime) * 1000
-      ready = poll(&event, 1, timeout > 0 ? Int32(max(0, min(left, 1e9)).rounded(.up)) : -1)
+      var milliseconds: Int32 = -1
+      if let end = end {
+        let left = (end - ProcessInfo.processInfo.systemUptime) * 1000
+        milliseconds = Int32(max(0, min(left, 1e9)).rounded(.up))
+      }
+      ready = poll(&request, 1, milliseconds)
     } while ready < 0 && errno == EINTR
-    guard ready > 0 else {
-      return ready == 0 ? ETIMEDOUT : errno
+    return ready > 0 ? 0 : ready == 0 ? ETIMEDOUT : errno
+  }
+
+  /// Runs `call`, which reads from `descriptor` or writes to it, and repeats it after a signal has
+  /// ended it. Returns the result and errno.
+  ///
+  /// The timeout of the socket, `option`, counts from the beginning in each call. So after a
+  /// signal, this waits for `event` itself, for what is left of the timeout.
+  private static func repeatAfterSignals(on descriptor: Int32, event: Int32, timeout option: Int32,
+                                         _ call: () -> Int) -> (result: Int, code: Int32) {
+    let start = ProcessInfo.processInfo.systemUptime
+    while true {
+      let result = call()
+      let code = errno
+      guard result < 0 && code == EINTR else {
+        return (result, code)
+      }
+      var timeout = timeval()
+      var length = socklen_t(MemoryLayout<timeval>.size)
+      // A file or a pipe has no timeout.
+      if getsockopt(descriptor, SOL_SOCKET, option, &timeout, &length) == 0,
+        timeout.tv_sec > 0 || timeout.tv_usec > 0 {
+          let seconds = TimeInterval(timeout.tv_sec) + TimeInterval(timeout.tv_usec) / 1e6
+          let code = wait(for: event, on: descriptor, until: start + seconds)
+          guard code == 0 else {
+            // The system gives EAGAIN when the timeout of a call has passed.
+            return (-1, code == ETIMEDOUT ? EAGAIN : code)
+          }
+      }
     }
-    var code: Int32 = 0
-    var length = socklen_t(MemoryLayout<Int32>.size)
-    getsockopt(descriptor, SOL_SOCKET, SO_ERROR, &code, &length)
-    return code
   }
 
   /// Has TCP send what is written to `descriptor` at once, as in the C++ and Java libraries. The
@@ -367,12 +410,10 @@ public class TSocketTransport : TTransport {
   /// bytes.
   static func read(from descriptor: Int32, size: Int) throws -> Data {
     var buff = Array<UInt8>.init(repeating: 0, count: min(size, maxReadSize))
-    var readBytes: Int
-    var code: Int32
-    repeat {
-      readBytes = Sys.read(descriptor, &buff, buff.count)
-      code = errno
-    } while readBytes < 0 && code == EINTR
+    let (readBytes, code) = repeatAfterSignals(on: descriptor, event: POLLIN,
+                                               timeout: SO_RCVTIMEO) {
+      Sys.read(descriptor, &buff, buff.count)
+    }
     guard readBytes >= 0 else {
       throw error("Reading", code)
     }
@@ -383,16 +424,15 @@ public class TSocketTransport : TTransport {
   static func write(_ data: Data, to descriptor: Int32) throws {
     var offset = 0
     while offset < data.count {
-      let written = data.withUnsafeBytes {
-        Sys.write(descriptor, $0.baseAddress! + offset, data.count - offset)
-      }
-      // A write that takes nothing would go on taking nothing.
-      let code = written == 0 ? EPIPE : errno
-      if written <= 0 {
-        if code == EINTR {
-          continue
+      let (written, code) = repeatAfterSignals(on: descriptor, event: POLLOUT,
+                                               timeout: SO_SNDTIMEO) {
+        data.withUnsafeBytes {
+          Sys.write(descriptor, $0.baseAddress! + offset, data.count - offset)
         }
-        throw error("Writing", code)
+      }
+      guard written > 0 else {
+        // A write that takes nothing would go on taking nothing.
+        throw error("Writing", written == 0 ? EPIPE : code)
       }
       offset += written
     }
@@ -402,9 +442,10 @@ public class TSocketTransport : TTransport {
     let reason = String(cString: strerror(code))
     let error: TTransportError.ErrorCode
     switch code {
-    case EPIPE, ECONNRESET, ENOTCONN, EBADF: error = .notOpen
-    case EAGAIN, ETIMEDOUT:                  error = .timedOut
-    default:                                 error = .unknown
+    // ETIMEDOUT: the system has given the connection up. A timeout of the socket gives EAGAIN.
+    case EPIPE, ECONNRESET, ENOTCONN, EBADF, ETIMEDOUT: error = .notOpen
+    case EAGAIN:                                        error = .timedOut
+    default:                                            error = .unknown
     }
     return TTransportError(error: error, message: "\(operation) failed: \(reason)")
   }

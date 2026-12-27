@@ -95,6 +95,13 @@ public class ParametersBase {
         guard transport != nil else { throw ParserError.invalidParameter(argument: name, parameter: value!) }
       case "--protocol":
         guard value != nil else { throw ParserError.missingParameter(argument: name) }
+        // test.py names a protocol with multiplexing like this.
+        let multiplexed: [String: Protocol] = ["multi": .binary, "multic": .compact, "multij": .json]
+        if let inner = multiplexed[value!] {
+          proto = inner
+          multiplex = true
+          break
+        }
         proto = Protocol(rawValue: value!)
         guard proto != nil else { throw ParserError.invalidParameter(argument: name, parameter: value!) }
       case "--multiplex":
@@ -126,7 +133,7 @@ public class ParametersBase {
 
   open func checkSupported() throws {
     guard transport == .buffered || transport == .framed else { throw ParserError.unsupportedOption }
-    guard proto == .binary || proto == .compact else { throw ParserError.unsupportedOption }
+    guard proto != .header else { throw ParserError.unsupportedOption }
   }
 }
 
@@ -148,7 +155,8 @@ Allowed options:
   --abstract-namespace         Create the domain socket in the Abstract Namespace
                                (no connection with filesystem pathnames)
   --transport=arg (buffered)   Transport: buffered, framed, http, evhttp, zlib
-  --protocol=arg (binary)      Protocol: binary, compact, header, json
+  --protocol=arg (binary)      Protocol: binary, compact, header, json, multi,
+                               multic, multij
   --multiplex                  Add TMultiplexedProtocol service name "ThriftTest"
   --ssl                        Encrypted Transport using SSL
   --zlib                       Wrap Transport with Zlib
@@ -207,7 +215,8 @@ Allowed options:
   --server-type=arg (=simple) type of server, "simple", "thread-pool",
                               "threaded", or "nonblocking"
   --transport=arg (=buffered) transport: buffered, framed, http, anonpipe, zlib
-  --protocol=arg (=binary)    protocol: binary, compact, header, json
+  --protocol=arg (=binary)    protocol: binary, compact, header, json, multi,
+                              multic, multij
   --multiplex                 Add TMultiplexedProtocol service name "ThriftTest"
   --abstract-namespace        Create the domain socket in the Abstract Namespace 
                               (no connection with filesystem pathnames)

@@ -127,6 +127,10 @@ const map<string, string> STRINGS = {"\\(1)": "\"\\"}
 const binary BINARY_TEXT = "a\\(1)\"\n"
 const binary BINARY_BYTES = "ü"
 const binary BINARY_EMPTY = ""
+/** With a capital letter, these would hide types that the generated code uses. */
+const string data = "text"
+const i32 int32 = 5
+const i32 Double = 6
 const map<binary, list<binary>> BINARIES = {"k": ["v", ""]}
 
 struct DefaultValues {
@@ -203,6 +207,61 @@ enum ZeroLast {
 struct EnumFields {
   1: NoValues noValue,
   2: ZeroLast zeroLast
+}
+
+/** A struct holds 2 of the ones before, so the default value of the last one has 2^20 of the first. */
+struct Nested0 {
+  1: i32 number,
+  2: string text = "x"
+}
+
+struct Nested1 { 1: Nested0 a, 2: Nested0 b }
+struct Nested2 { 1: Nested1 a, 2: Nested1 b }
+struct Nested3 { 1: Nested2 a, 2: Nested2 b }
+struct Nested4 { 1: Nested3 a, 2: Nested3 b }
+struct Nested5 { 1: Nested4 a, 2: Nested4 b }
+struct Nested6 { 1: Nested5 a, 2: Nested5 b }
+struct Nested7 { 1: Nested6 a, 2: Nested6 b }
+struct Nested8 { 1: Nested7 a, 2: Nested7 b }
+struct Nested9 { 1: Nested8 a, 2: Nested8 b }
+struct Nested10 { 1: Nested9 a, 2: Nested9 b }
+struct Nested11 { 1: Nested10 a, 2: Nested10 b }
+struct Nested12 { 1: Nested11 a, 2: Nested11 b }
+struct Nested13 { 1: Nested12 a, 2: Nested12 b }
+struct Nested14 { 1: Nested13 a, 2: Nested13 b }
+struct Nested15 { 1: Nested14 a, 2: Nested14 b }
+struct Nested16 { 1: Nested15 a, 2: Nested15 b }
+struct Nested17 { 1: Nested16 a, 2: Nested16 b }
+struct Nested18 { 1: Nested17 a, 2: Nested17 b }
+struct Nested19 { 1: Nested18 a, 2: Nested18 b }
+struct Nested20 { 1: Nested19 a, 2: Nested19 b }
+
+/** Two names for the same number */
+enum Level {
+  LOW = 1,
+  MINOR = 1,
+  HIGH = 2
+}
+
+const Level MINOR_LEVEL = Level.MINOR
+const map<Level, string> LEVELS = {Level.MINOR: "minor", Level.HIGH: "high"}
+
+/** In Swift, .none is also the name for the absence of an optional value. */
+enum Noise {
+  LOUD = 1,
+  NONE = 2
+}
+
+struct Party {
+  1: optional Noise Noise = Noise.NONE,
+  2: list<Noise> later = [Noise.NONE],
+  3: Level level = Level.MINOR
+}
+
+const Party QUIET_PARTY = {"Noise": Noise.NONE}
+
+struct Weekend {
+  1: Party party = {"Noise": Noise.NONE}
 }
 
 // Names that are keywords in Swift

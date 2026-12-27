@@ -154,12 +154,11 @@ public struct TSet<Element : TSerializable & Hashable> : SetAlgebra, Hashable, C
     }
     var set = TSet()
     var elementsWithNaN = [Int: Element]()
+    let reading = TKeyReading.of(proto)
     for _ in 0..<size {
-      let element = try Element.read(from: proto)
-      if Element.self == String.self {
-        try (element as? String)?.checkCombiningMarks()
-      }
-      if let key = element.nanKey {
+      let numberOfNaNs = reading.numberOfNaNs
+      let element: Element = try reading.read(from: proto)
+      if let key = try reading.nanKey(of: element, since: numberOfNaNs) {
         elementsWithNaN[key] = element
       } else {
         set.storage.insert(element)

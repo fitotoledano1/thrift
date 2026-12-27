@@ -941,17 +941,15 @@
     "name": "swift",
     "server": {
       "command": ["TestServer"],
-      "workdir": "swift/CrossTests/bin",
-      "protocols": ["binary", "compact"],
-      "transports": ["buffered", "framed"],
-      "sockets": ["ip", "domain"]
+      "protocols": ["binary:multi", "compact:multic", "json:multij"]
     },
     "client": {
       "command": ["TestClient"],
-      "workdir": "swift/CrossTests/bin",
-      "protocols": ["binary", "compact"],
-      "transports": ["buffered", "framed"],
-      "sockets": ["ip", "domain"]
-    }
+      "protocols": ["multi:binary", "multic:compact", "multij:json"]
+    },
+    "protocols": ["binary", "compact", "json", "multi", "multic", "multij"],
+    "transports": ["buffered", "framed"],
+    "sockets": ["ip", "domain"],
+    "workdir": "swift/CrossTests/bin"
   }
 ]

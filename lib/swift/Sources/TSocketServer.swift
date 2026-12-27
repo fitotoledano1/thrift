@@ -48,6 +48,10 @@ private func startThread(_ body: @escaping () -> Void) -> Bool {
   pthread_attr_init(&attributes)
   defer { pthread_attr_destroy(&attributes) }
   pthread_attr_setdetachstate(&attributes, Int32(PTHREAD_CREATE_DETACHED))
+  // The default is 8 MiB on Linux, but 512 KiB on Apple platforms. In a debug build, that is too
+  // little for a struct with 100 fields that is nested as deep as the default limit allows. A stack
+  // only takes memory for what is used of it, but 32-bit platforms are short of addresses.
+  pthread_attr_setstacksize(&attributes, Int.bitWidth > 32 ? 8 << 20 : 2 << 20)
   let code = pthread_create(&thread, &attributes, { argument in
     // This is an Optional on Linux, but not on Apple platforms.
     let context = (argument as UnsafeMutableRawPointer?)!
@@ -58,6 +62,26 @@ private func startThread(_ body: @escaping () -> Void) -> Bool {
     context.release()
   }
   return code == 0
+}
+
+#if !canImport(ObjectiveC)
+/// Only Objective-C has objects that wait in a pool for their release.
+private func autoreleasepool(_ body: () throws -> Void) rethrows {
+  try body()
+}
+#endif
+
+/// The error of a server that cannot start on `path`. errno has the reason.
+private func startError(_ step: String, _ path: String) -> TTransportError {
+  let reason = String(cString: strerror(errno))
+  let message = "Could not \(step) \(path) (\(reason))"
+  print("TSocketServer: \(message)")
+  return TTransportError(error: .notOpen, message: message)
+}
+
+/// In the server, `close` is the name of a method.
+private func closeDescriptor(_ descriptor: Int32) {
+  close(descriptor)
 }
 
 open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processor: TProcessor> {
@@ -145,6 +169,8 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     startAccepting()
   }
 
+  /// Listens on a Unix domain socket. The system creates the file `path`, which must not exist yet.
+  /// It stays when the server stops: remove it before you start another server there.
   public init(path: String,
               inProtocol: InProtocol.Type,
               outProtocol: OutProtocol.Type,
@@ -159,22 +185,17 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       let fd = socket.fd
 
       if fd == -1 {
-          print("TSocketServer: No server socket")
-          throw TTransportError(error: .notOpen, message: "Could not create socket")
+          throw startError("create a socket for", path)
       }
 
-      // wrap it in a file handle so we can get messages from it
+      // wrap it in a file handle, which closes it if this throws
       socketFileHandle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
 
-      let bindRes = socket.bind()
-      guard bindRes == 0 else {
-          print("TServerSocket: bind failed")
-          throw TTransportError(error: .notOpen, message: "Could not create socket")
+      guard socket.bind() == 0 else {
+          throw startError("bind to", path)
       }
-      let listenRes = listen(fd, 1024)
-      guard listenRes == 0 else {
-          print("TServerSocket: listen failed")
-          throw TTransportError(error: .notOpen, message: "Could not create socket")
+      guard listen(fd, 1024) == 0 else {
+          throw startError("listen on", path)
       }
 
       startAccepting()
@@ -186,16 +207,15 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   /// this returns, its port is free again. A client still gets the answer to a call
   /// that the server is working on, and then its connection ends.
   public func stop() {
-    let isRunning: Bool = lock.withLock {
-      defer { isStopped = true }
+    lock.withLock {
+      isStopped = true
       // The next read finds the end of the connection.
       clients.forEach { shutdown($0, Int32(SHUT_RD)) }
-      return !isStopped
     }
-    if isRunning {
-      acceptSource?.cancel()
-      listenerClosed.wait()
-    }
+    acceptSource?.cancel()
+    listenerClosed.wait()
+    // Others can call this as well, now or later.
+    listenerClosed.signal()
   }
 
   /// Accepts a client whenever one is waiting.
@@ -209,8 +229,9 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       self.close(self.socketFileHandle)
       self.listenerClosed.signal()
     }
-    source.resume()
+    // A client can come at once, and createTransport can call stop().
     acceptSource = source
+    source.resume()
   }
 
   private func acceptClient(from listener: Int32) {
@@ -264,30 +285,48 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     return transport
   }
 
+  /// Whether `transport` closes `descriptor` itself, or has done so already.
   private func closes(_ transport: TTransport, _ descriptor: Int32) -> Bool {
     if let framed = transport as? TFramedTransport {
       return closes(framed.transport, descriptor)
     }
-    return (transport as? TSocketTransport)?.socketDescriptor == descriptor
+    return (transport as? TSocketTransport)?.originalDescriptor == descriptor
+  }
+
+  /// Has stop() end a client's connection through the descriptor `new` instead of `old`.
+  private func replaceClient(_ old: Int32, with new: Int32) {
+    lock.withLock {
+      clients.remove(old)
+      clients.insert(new)
+    }
   }
 
   private func handleClientConnection(_ clientSocket: FileHandle, _ descriptor: Int32) {
+    // A transport that closes its descriptor does so as soon as it fails, even before
+    // createTransport returns, and then something else can get the number. The server uses a
+    // duplicate until it knows that it closes the descriptor itself.
+    var ownDescriptor = dup(descriptor)
+    replaceClient(descriptor, with: ownDescriptor)
     let transport = createTransport(fileHandle: clientSocket)
-    // A transport that closes its descriptor does so as soon as it fails, and then the next client
-    // can get the number. For stop(), the server has a descriptor of its own in this case.
-    let ownSocket = closes(transport, descriptor)
-      ? FileHandle(fileDescriptor: dup(descriptor), closeOnDealloc: false) : clientSocket
-    let ownDescriptor = ownSocket.fileDescriptor
-    lock.withLock {
-      clients.remove(descriptor)
-      clients.insert(ownDescriptor)
+    let transportCloses = closes(transport, descriptor)
+    if !transportCloses {
+      replaceClient(ownDescriptor, with: descriptor)
+      closeDescriptor(ownDescriptor)
+      ownDescriptor = descriptor
     }
     let inProtocol = InProtocol(on: transport)
     let outProtocol = OutProtocol(on: transport)
 
+    if ownDescriptor < 0 {
+      // stop() could not end this connection, so end it now.
+      print("TSocketServer: Could not serve a client: too many open files")
+    }
     do {
-      while lock.withLock({ !isStopped }) {
-        try processor.process(on: inProtocol, outProtocol: outProtocol)
+      while ownDescriptor >= 0 && lock.withLock({ !isStopped }) {
+        // Without a pool, what a handler leaves to one would stay until the client leaves.
+        try autoreleasepool {
+          try processor.process(on: inProtocol, outProtocol: outProtocol)
+        }
       }
     } catch let error {
       if !isEndOfConnection(error, ownDescriptor) {
@@ -296,7 +335,11 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
     }
     lock.withLock { _ = clients.remove(ownDescriptor) }
     try? transport.close()
-    close(ownSocket)
+    if transportCloses {
+      closeDescriptor(ownDescriptor)
+    } else {
+      close(clientSocket)
+    }
     DispatchQueue.main.async {
       NotificationCenter.default
         .post(name: Notification.Name(rawValue: TSocketServerClientConnectionFinished),

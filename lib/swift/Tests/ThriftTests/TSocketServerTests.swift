@@ -116,6 +116,23 @@ private func limitDescriptors(to number: rlim_t) -> rlim_t {
   return former
 }
 
+/// Runs `body` while the process can open no more than `number` descriptors.
+func withFreeDescriptors<T>(_ number: Int, _ body: () throws -> T) rethrows -> T {
+  let limit = limitDescriptors(to: rlim_t(openDescriptors() + 40))
+  var files = [Int32]()
+  repeat {
+    files.append(dup(0))
+  } while files.last! >= 0
+  files.removeLast()
+  files.suffix(number).forEach { close($0) }
+  files.removeLast(number)
+  defer {
+    files.forEach { close($0) }
+    _ = limitDescriptors(to: limit)
+  }
+  return try body()
+}
+
 /// The processor time that the process has used so far, in seconds.
 private func processorTime() -> Double {
   return Double(clock()) / Double(CLOCKS_PER_SEC)
@@ -180,6 +197,15 @@ private class OwningServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, Echo
   }
 }
 
+/// Reads something from a client before it serves it, for example a version.
+private class GreetingServer: OwningServer {
+  override func createTransport(fileHandle: FileHandle) -> TTransport {
+    let transport = super.createTransport(fileHandle: fileHandle)
+    _ = try? transport.readAll(size: 4)
+    return transport
+  }
+}
+
 /// Passes an error on after 0.5 seconds, like a processor that writes a log first.
 private class SlowToFailProcessor: TProcessor {
   func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
@@ -191,6 +217,25 @@ private class SlowToFailProcessor: TProcessor {
     }
   }
 }
+
+#if canImport(ObjectiveC)
+/// An object that tells when it is freed.
+private final class Autoreleased {
+  static let isFreed = DispatchSemaphore(value: 0)
+
+  deinit {
+    Autoreleased.isFreed.signal()
+  }
+}
+
+/// Leaves an object to the autorelease pool in each call, as many functions of Cocoa do.
+private class AutoreleasingProcessor: TProcessor {
+  func process(on inProtocol: TProtocol, outProtocol: TProtocol) throws {
+    _ = Unmanaged.passRetained(Autoreleased()).autorelease()
+    try EchoProcessor().process(on: inProtocol, outProtocol: outProtocol)
+  }
+}
+#endif
 
 private class SocketServer: TSocketServer<TBinaryProtocol, TBinaryProtocol, SlowToFailProcessor> {
   private let lock = NSLock()
@@ -274,17 +319,42 @@ class TSocketServerTests: XCTestCase {
     }
   }
 
-  func testLeavesADescriptorAloneThatTheTransportHasClosed() throws {
-    let server = try OwningServer(port: 0, inProtocol: TBinaryProtocol.self,
-                                  outProtocol: TBinaryProtocol.self, processor: EchoProcessor())
-    defer { server.stop() }
-    let port = localPort(of: server.socketFileHandle.fileDescriptor)
+  func testThePortIsFreeForEveryoneWhoStopsTheServer() throws {
+    let (server, port) = try startServer()
     run {
-      close(connectToLoopback(port: port))
-      XCTAssertTrue(eventually { OwningTransport.reusedNumber >= 0 })
-      usleep(200_000)
-      XCTAssertNotEqual(fcntl(OwningTransport.reusedNumber, F_GETFD), -1, "closed by the server")
-      close(OwningTransport.reusedNumber)
+      // The server has no descriptor for this client. It makes a pause before it tries again, and
+      // stop() has to wait for that.
+      let waiting = withFreeDescriptors(1) { () -> Int32 in
+        defer { usleep(200_000) }
+        return connectToLoopback(port: port)
+      }
+      defer { close(waiting) }
+      Thread.detachNewThread { server.stop() }
+      usleep(20_000)
+      server.stop()
+      XCTAssertNoThrow(try self.startServer(port: port))
+    }
+  }
+
+  func testLeavesADescriptorAloneThatTheTransportHasClosed() throws {
+    let servers = try [
+      OwningServer(port: 0, inProtocol: TBinaryProtocol.self, outProtocol: TBinaryProtocol.self,
+                   processor: EchoProcessor()),
+      GreetingServer(port: 0, inProtocol: TBinaryProtocol.self, outProtocol: TBinaryProtocol.self,
+                     processor: EchoProcessor())
+    ]
+    defer { servers.forEach { $0.stop() } }
+    for server in servers {
+      let port = localPort(of: server.socketFileHandle.fileDescriptor)
+      OwningTransport.reusedNumber = -1
+      run {
+        close(connectToLoopback(port: port))
+        XCTAssertTrue(eventually { OwningTransport.reusedNumber >= 0 })
+        usleep(200_000)
+        XCTAssertNotEqual(fcntl(OwningTransport.reusedNumber, F_GETFD), -1,
+                          "closed by the \(type(of: server))")
+        close(OwningTransport.reusedNumber)
+      }
     }
   }
 
@@ -333,6 +403,24 @@ class TSocketServerTests: XCTestCase {
     }
   }
 
+  func testStopEndsAConnectionThatTookTheLastDescriptor() throws {
+    let server = try SocketServer(port: 0, inProtocol: TBinaryProtocol.self,
+                                  outProtocol: TBinaryProtocol.self,
+                                  processor: SlowToFailProcessor())
+    defer { server.stop() }
+    let port = localPort(of: server.socketFileHandle.fileDescriptor)
+    run {
+      // One for each end of the connection, and none for the server's duplicate.
+      let client: Client = try withFreeDescriptors(2) {
+        let client = try Client(port: port)
+        usleep(200_000)
+        return client
+      }
+      server.stop()
+      XCTAssertEqual(try client.transport.read(size: 1), Data(), "expected the end of the stream")
+    }
+  }
+
   func testAnswersAreSentWithoutDelay() throws {
     let server = try SocketServer(port: 0, inProtocol: TBinaryProtocol.self,
                                   outProtocol: TBinaryProtocol.self,
@@ -345,6 +433,22 @@ class TSocketServerTests: XCTestCase {
       XCTAssertTrue(sendsWithoutDelay(server.descriptors[0]))
     }
   }
+
+  #if canImport(ObjectiveC)
+  func testFreesTheObjectsOfACallWhileTheClientStays() throws {
+    let server = try TSocketServer(port: 0, inProtocol: TBinaryProtocol.self,
+                                   outProtocol: TBinaryProtocol.self,
+                                   processor: AutoreleasingProcessor())
+    defer { server.stop() }
+    let port = localPort(of: server.socketFileHandle.fileDescriptor)
+    run {
+      let client = try Client(port: port)
+      XCTAssertEqual(try client.echo("a"), "a")
+      XCTAssertEqual(Autoreleased.isFreed.wait(timeout: .now() + 5), .success)
+      XCTAssertEqual(try client.echo("b"), "b")
+    }
+  }
+  #endif
 
   func testStopReleasesTheServer() throws {
     weak var server: Server?
@@ -361,9 +465,26 @@ class TSocketServerTests: XCTestCase {
     run {
       let client = try Client(port: port)
       XCTAssertEqual(try client.echo("a"), "a")
-      try client.send("echo", String(repeating: "a", count: 100))
-      XCTAssertThrowsError(try client.receive())
+      // The server can end the connection before the client has sent the whole message.
+      XCTAssertThrowsError(try client.echo(String(repeating: "a", count: 100)))
       XCTAssertEqual(try Client(port: port).echo("b"), "b")
+    }
+  }
+
+  func testClientsHaveEnoughStackForDeeplyNestedStructs() throws {
+    let (_, port) = try startServer(configuration: TConfiguration(recursionLimit: 1000))
+    run {
+      let client = try Client(port: port)
+      // To skip a field with 500 structs in each other takes more than 1 MiB in a debug build.
+      try client.proto.writeMessageBegin(name: "echo", type: .call, sequenceID: 0)
+      for _ in 0..<500 {
+        try client.proto.writeFieldBegin(name: "", type: .struct, fieldID: 2)
+      }
+      for _ in 0...500 {
+        try client.proto.writeFieldStop()
+      }
+      try client.proto.writeMessageEnd()
+      XCTAssertEqual(try client.receive(), "")
     }
   }
 
@@ -373,6 +494,19 @@ class TSocketServerTests: XCTestCase {
     try startServer(path: path)
     run {
       XCTAssertEqual(try Client(TSocketTransport(path: path)).echo("a"), "a")
+    }
+  }
+
+  func testGivesTheReasonWhenItCannotUseAPath() throws {
+    let used = "/tmp/thrift-\(UUID().uuidString)"
+    defer { unlink(used) }
+    try startServer(path: used)
+    for (path, code) in [(used, EADDRINUSE), ("/no/such/directory/socket", ENOENT), ("", EINVAL),
+                         ("/tmp/" + String(repeating: "a", count: 200), ENAMETOOLONG)] {
+      XCTAssertThrowsError(try startServer(path: path)) {
+        assertCode(of: $0, is: .notOpen)
+        XCTAssertTrue("\($0)".contains(String(cString: strerror(code))), "\($0)")
+      }
     }
   }
 

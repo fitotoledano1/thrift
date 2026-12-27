@@ -21,6 +21,9 @@
 open class TClient {
   public let inProtocol: TProtocol
   public let outProtocol: TProtocol
+  /// The sequence id of the last message that this client has sent. The generated code counts it
+  /// up, and the reply to a call has to have the same one.
+  public var sequenceID: Int32 = 0
 
   required public init(inoutProtocol: TProtocol) {
     self.inProtocol = inoutProtocol

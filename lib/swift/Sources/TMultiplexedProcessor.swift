@@ -26,11 +26,13 @@
 
  let processor = MultiplexedProcessor()
 
- processor.register(CalculatorProcessor(service: CalculatorService()), for: "Calculator")
- processor.register(WeatherProcessor(service: CalculatorService()), for: "Weather")
+ processor.register(processor: CalculatorProcessor(service: CalculatorService()), for: "Calculator")
+ processor.register(processor: WeatherProcessor(service: WeatherService()), for: "Weather")
 
- let server = TPerfectServer(port: 9090, processor: processor, TCompactProtocol.self, TCompactProtocol.self)
- try server.start()
+ let server = try TSocketServer(port: 9090,
+                                inProtocol: TCompactProtocol.self,
+                                outProtocol: TCompactProtocol.self,
+                                processor: processor)
 
  */
 public class MultiplexedProcessor: TProcessor {

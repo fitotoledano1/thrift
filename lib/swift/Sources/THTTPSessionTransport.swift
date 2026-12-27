@@ -219,6 +219,10 @@ public class THTTPSessionTransport: TAsyncTransport {
     return Int(clamping: max(task.countOfBytesExpectedToReceive, task.countOfBytesReceived))
   }
 
+  /// Sends the request and waits for the response, as every call of a blocking client does.
+  ///
+  /// The session handles the response on its delegate queue, where it also calls the completion
+  /// handlers of other requests. Do not call this there: it would wait forever.
   public func flush() throws {
     let completed = DispatchSemaphore(value: 0)
     var internalError: Error?

@@ -24,7 +24,7 @@ public struct TBinaryProtocolVersion {
   static let versionMask = Int32(bitPattern: 0xffff0000)
 }
 
-public class TBinaryProtocol: TProtocol {
+public class TBinaryProtocol: TProtocol, TKeyReadingProtocol {
   /// The longest method name to read from a message without a version, or 0. For the size of
   /// messages, see `TConfiguration.maxMessageSize`.
   public var messageSizeLimit: UInt32  = 0
@@ -39,6 +39,7 @@ public class TBinaryProtocol: TProtocol {
   private var strictRead: Bool
   private var strictWrite: Bool
   private var budget = TMessageBudget()
+  let keyReading: TKeyReading? = TKeyReading()
   
   var currentMessageName: String?
   var currentFieldName: String?
@@ -225,7 +226,9 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func read() throws -> String {
-    return try readStringBody(try readSize())
+    let string = try readStringBody(try readSize())
+    try keyReading?.check(string)
+    return string
   }
   
   public func read() throws -> Bool {
@@ -276,8 +279,9 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func read() throws -> Double {
-    let val = try read() as Int64
-    return Double(bitPattern: UInt64(bitPattern: val))
+    let val = Double(bitPattern: UInt64(bitPattern: try read() as Int64))
+    keyReading?.count(val)
+    return val
   }
   
   public func read() throws -> Data {
@@ -433,6 +437,8 @@ public class TBinaryProtocol: TProtocol {
   }
   
   public func write(_ value: UUID) throws {
-    try self.transport.write(data: value.thriftBytes)
+    try ProtocolTransportTry(error: TProtocolError(message: "Transport write failed")) {
+      try self.transport.write(data: value.thriftBytes)
+    }
   }
 }
