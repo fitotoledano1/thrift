@@ -22,7 +22,7 @@ import Foundation
 @testable import Thrift
 
 /// Counts how often a protocol turns to its transport.
-private class CountingTransport: TMemoryBufferTransport {
+class CountingTransport: TMemoryBufferTransport {
     var calls = 0
 
     override func read(size: Int) throws -> Data {
@@ -37,7 +37,7 @@ private class CountingTransport: TMemoryBufferTransport {
 }
 
 /// Gives no more than it is asked for, like the transports of other programs.
-private class PlainTransport: TTransport {
+class PlainTransport: TTransport {
     private let memory: TMemoryBufferTransport
     var configuration: TConfiguration
 

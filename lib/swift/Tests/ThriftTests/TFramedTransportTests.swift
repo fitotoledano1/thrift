@@ -159,6 +159,12 @@ class TFramedTransportTests: XCTestCase {
     XCTAssertEqual(input.largestRead, 4, line: line)
   }
 
+  func testReadsFromTheTransportThatWasSetLast() throws {
+    transport.transport = TMemoryBufferTransport(readBuffer: Data([0, 0, 0, 4, 0, 0, 0, 7]))
+    XCTAssertEqual(try proto.read() as Int32, 7)
+    XCTAssertEqual(transport.remainingBytes, 0)
+  }
+
   func testFramesOverTheLimitAreRefused() throws {
     let tooLarge = TTransportError.ErrorCode.sizeLimit(limit: 0, got: 0)
     assertRefused(16_384_001, { TFramedTransport(transport: $0) }, tooLarge)

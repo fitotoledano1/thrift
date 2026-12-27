@@ -48,7 +48,11 @@ public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
   public static let versionMask: UInt8 = 0x1F // 0001 1111
   static let maxVarintBytes = 10 // ceil(64/7); matches protobuf wire format
 
-  public var transport: TTransport
+  public var transport: TTransport {
+    didSet { lender = transport as? TLendingTransport }
+  }
+  /// The transport, if it can lend what it has in memory
+  private var lender: TLendingTransport?
   public var recursionDepth: Int = 0
   
   // Field ids are i16 on the wire, negative ones included.
@@ -67,6 +71,7 @@ public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
 
   public required init(on transport: TTransport) {
     self.transport = transport
+    lender = transport as? TLendingTransport
   }
 
   
@@ -131,9 +136,18 @@ public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
     }
   }
   
-  func readBinary(_ size: Int) throws -> Data {
+  /// Reads a value of `size` bytes. The result can be a slice of what the transport has in memory.
+  private func readBytes(_ size: Int) throws -> Data {
     budget.beginValue(in: self)
+    return try readPart(size)
+  }
+
+  /// Reads the next `size` bytes of the current value.
+  private func readPart(_ size: Int) throws -> Data {
     try budget.take(size, in: self)
+    if let bytes = lender?.take(size: size) {
+      return bytes
+    }
     var result = Data()
     try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
       result = try self.transport.readPieces(size: size)
@@ -158,26 +172,19 @@ public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
   }
   
   func readVarint32() throws -> UInt32 {
-    var result: UInt32 = 0
-    var shift: UInt32 = 0
-    for _ in 0 ..< TCompactProtocol.maxVarintBytes {
-      let byte: UInt8 = try read()
-
-      result |= UInt32(byte & 0x7F) << shift
-      if (byte & 0x80) == 0 {
-        return result
-      }
-
-      shift += 7
-    }
-    throw TProtocolError(error: .invalidData, message: "Variable-length int over 10 bytes.")
+    // The rest of a varint that is too long for the type is left out.
+    return UInt32(truncatingIfNeeded: try readVarint64())
   }
 
   func readVarint64() throws -> UInt64 {
+    budget.beginValue(in: self)
+    if let value = try takeVarint() {
+      return value
+    }
     var result: UInt64 = 0
     var shift: UInt64 = 0
     for _ in 0 ..< TCompactProtocol.maxVarintBytes {
-      let byte: UInt8 = try read()
+      let byte = try readPart(1).first!
 
       result |= UInt64(byte & 0x7F) << shift
       if (byte & 0x80) == 0 {
@@ -189,6 +196,26 @@ public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
     throw TProtocolError(error: .invalidData, message: "Variable-length int over 10 bytes.")
   }
   
+
+  /// Reads a varint if all of it is in memory and belongs to the message.
+  private func takeVarint() throws -> UInt64? {
+    let size = min(TCompactProtocol.maxVarintBytes, budget.bytesLeft)
+    guard size > 0, let bytes = lender?.borrow(size: size) else {
+      return nil
+    }
+    var result: UInt64 = 0
+    var length = 0
+    for byte in bytes {
+      result |= UInt64(byte & 0x7F) << UInt64(7 * length)
+      length += 1
+      if (byte & 0x80) == 0 {
+        try budget.take(length, in: self)
+        lender?.consume(size: length)
+        return result
+      }
+    }
+    return nil
+  }
 
   func ttype(_ compactTypeVal: UInt8) throws -> TType {
     guard let compactType = TCType(rawValue: compactTypeVal) else {
@@ -352,7 +379,7 @@ public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
   public func readFieldEnd() throws { }
   
   public func read() throws -> String {
-    guard let str = String(utf8: try readBinary(try readSize())) else {
+    guard let str = String(utf8: try readBytes(try readSize())) else {
       throw TProtocolError(error: .invalidData, message: "Couldn't encode UTF-8 from data read")
     }
     try keyReading?.check(str)
@@ -370,14 +397,11 @@ public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
   }
   
   public func read() throws -> UInt8 {
-    return try readBinary(1)[0]
+    return try readBytes(1).first!
   }
   
   public func read() throws -> Int8 {
-    let buff = try readBinary(1)
-    return buff.withUnsafeBytes { pntr in
-      return pntr.load(as: Int8.self)
-    }
+    return Int8(bitPattern: try read())
   }
   
   public func read() throws -> Int16 {
@@ -399,7 +423,7 @@ public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
   }
   
   public func read() throws -> Double {
-    let buff = try readBinary(8)
+    let buff = try readBytes(8)
     // Doubles are little-endian on the wire. Assemble the bits byte by byte,
     // since the buffer is not necessarily aligned for a UInt64 load.
     var bits: UInt64 = 0
@@ -412,11 +436,12 @@ public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
   }
   
   public func read() throws -> Data {
-    return try readBinary(try readSize())
+    let bytes = try readBytes(try readSize())
+    return bytes.subdata(in: bytes.startIndex..<bytes.endIndex)
   }
   
   public func read() throws -> UUID {
-    return try UUID(thriftBytes: try readBinary(16))
+    return try UUID(thriftBytes: try readBytes(16))
   }
   
   public func readMapBegin() throws -> (TType, TType, Int32) {
