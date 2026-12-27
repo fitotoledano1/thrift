@@ -117,7 +117,7 @@ public class THTTPSessionTransport: TAsyncTransport, TLendingTransport {
   }
 
   func borrow(size: Int) -> Data {
-    return responseData.dropFirst(responseDataOffset).prefix(size)
+    return responseData.lend(size: size, after: responseDataOffset)
   }
 
   func consume(size: Int) {

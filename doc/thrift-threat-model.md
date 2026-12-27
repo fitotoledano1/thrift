@@ -50,7 +50,7 @@ Thrift is not a monolith; each row below has a measurably different threat profi
 | **Python runtime** (`lib/py/`) | `thrift.protocol.TBinaryProtocol`, `thrift.transport.TSocket`, `thrift.server.*` | Sockets, TLS via `ssl` stdlib, optional Tornado / asyncio variants. | **In model.** Memory-safe; deserializer DoS bugs still relevant. |
 | **Go runtime** (`lib/go/`) | `thrift.NewTBinaryProtocol`, `thrift.NewTSocket`, `thrift.NewTSimpleServer` | Sockets, TLS via `crypto/tls`. | **In model.** Memory-safe; past stack-overflow on recursive skip *(documented — THRIFT-5469)*. |
 | **Rust runtime** (`lib/rs/`) | `thrift::protocol::*`, `thrift::transport::*`, `thrift::server::*` | Sockets, TLS where wired up. | **In model.** Memory-safe; past capacity-overflow on server side *(documented — THRIFT-5812)*. |
-| **Other language runtimes** (`lib/{netstd,cl,d,dart,delphi,erl,haxe,javame,js,kotlin,lua,nodejs,nodets,ocaml,perl,php,rb,st,swift,ts}/`) | Per-binding `T*Protocol` / `T*Transport` / `T*Server` | Each: language-stdlib sockets + TLS. | **In model.** Per-binding threat surface; assumed analogous to the canonical four (C++/Java/Python/Go) but not identical. See §14 Q26-Q30. *(maintainer — Jens 2026-05-20: list re-swept against `apache/thrift/lib/` HEAD; `cl`, `delphi`, `haxe`, `nodets`, `ts` added; `hs` removed; `dlang` renamed to `d`; `swift-pkg` consolidated into `swift`; `ts-js` renamed to `ts`. Jens 2026-06-18: `swift` removed — binding dropped per THRIFT-5864. 2026-12: `swift` restored, with its CI job re-enabled.)* |
+| **Other language runtimes** (`lib/{netstd,cl,d,dart,delphi,erl,haxe,javame,js,kotlin,lua,nodejs,nodets,ocaml,perl,php,rb,st,swift,ts}/`) | Per-binding `T*Protocol` / `T*Transport` / `T*Server` | Each: language-stdlib sockets + TLS. | **In model.** Per-binding threat surface; assumed analogous to the canonical four (C++/Java/Python/Go) but not identical. See §14 Q26-Q30. *(maintainer — Jens 2026-05-20: list re-swept against `apache/thrift/lib/` HEAD; `cl`, `delphi`, `haxe`, `nodets`, `ts` added; `hs` removed; `dlang` renamed to `d`; `swift-pkg` consolidated into `swift`; `ts-js` renamed to `ts`. Jens 2026-06-18: `swift` removed — binding dropped per THRIFT-5864. 2026-12: `swift` restored per THRIFT-6657, with its CI job re-enabled.)* |
 | **Generated code** (output of `thrift -gen <lang>`) | `XService.Iface`, `XService.Client`, `XService.Processor`, struct `read()`/`write()` | Whatever the generator emits — typically pure (no I/O) deserializer + dispatcher glue. | **In model**, but threat profile is "whatever the generator templates produce"; bugs in *generated* code that vanish on regeneration are still in-model. |
 | **Wire protocols (specs)** (`doc/specs/thrift-binary-protocol.md`, `…-compact-protocol.md`, `…-json-protocol.md`, `…-rpc.md`) | N/A — these define the encoding. | N/A. | **In model** as the contract that all runtimes must implement; ambiguity in the spec is a model-level concern. |
 | **Test, tutorial, contrib** (`test/`, `tutorial/`, `contrib/`) | Example clients/servers, cross-language test driver, third-party utilities. | Yes — they open sockets, read files. | **Out of model** *(maintainer — Q3)*. See §3. |
@@ -865,7 +865,7 @@ The model assumes the canonical bindings define the contract and others follow. 
 
 Bindings with TConfiguration / maxMessageSize
 
-All eight have the same default: 100 MB (100 × 1024 × 1024 bytes):
+All nine have the same default: 100 MB (100 × 1024 × 1024 bytes):
 
 ```
 ┌─────────────┬─────────────────────────────────────────┬─────────┐
@@ -886,6 +886,8 @@ All eight have the same default: 100 MB (100 × 1024 × 1024 bytes):
 │ c_glib      │ lib/c_glib/…/thrift_configuration.h     │ 100 MiB │
 ├─────────────┼─────────────────────────────────────────┼─────────┤
 │ Delphi      │ lib/delphi/src/Thrift.Configuration.pas │ 100 MiB │
+├─────────────┼─────────────────────────────────────────┼─────────┤
+│ Swift       │ lib/swift/Sources/TConfiguration.swift  │ 100 MiB │
 └─────────────┴─────────────────────────────────────────┴─────────┘
 ```
 
@@ -894,7 +896,7 @@ MiB limit. The other languages always default to 100 MiB regardless of how the o
 
 Bindings without TConfiguration / maxMessageSize (no enforced limit)
 
-Python, Ruby, PHP, JavaScript (lib/js), Node.js, TypeScript (nodets/ts), Perl, Erlang, D, Lua, Common Lisp, Kotlin, Smalltalk, OCaml, Dart, Swift, Java ME.
+Python, Ruby, PHP, JavaScript (lib/js), Node.js, TypeScript (nodets/ts), Perl, Erlang, D, Lua, Common Lisp, Kotlin, Smalltalk, OCaml, Dart, Java ME.
 
 
 **Q39.** 

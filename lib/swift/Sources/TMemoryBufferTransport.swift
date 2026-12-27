@@ -72,8 +72,7 @@ public class TMemoryBufferTransport : TTransport, TLendingTransport {
   }
   
   func borrow(size: Int) -> Data {
-    // The buffer may be a slice of a larger one, as above.
-    return readBuffer.dropFirst(position).prefix(size)
+    return readBuffer.lend(size: size, after: position)
   }
 
   func consume(size: Int) {

@@ -73,6 +73,112 @@ class TProtocolTests: XCTestCase {
     return name
   }
 
+  private let makeProtocols: [(TTransport) -> TProtocol] = [
+    { TBinaryProtocol(on: $0) }, { TCompactProtocol(on: $0) },
+  ]
+
+  /// Reads a value of any type.
+  private func text(of type: TType, from proto: TProtocol) throws -> String {
+    func texts(_ count: Int32, _ types: TType...) throws -> String {
+      return try (0..<count).map { _ in try types.map { try text(of: $0, from: proto) } }.description
+    }
+    switch type {
+    case .bool: return try "\(proto.read() as Bool)"
+    case .i8: return try "\(proto.read() as Int8)"
+    case .i16: return try "\(proto.read() as Int16)"
+    case .i32: return try "\(proto.read() as Int32)"
+    case .i64: return try "\(proto.read() as Int64)"
+    case .double: return try "\(proto.read() as Double)"
+    case .string: return try "\([UInt8](proto.read() as Data))"
+    case .uuid: return try "\(proto.read() as UUID)"
+    case .list, .set: let (element, count) = try proto.readListBegin(); return try texts(count, element)
+    case .map: let (key, value, count) = try proto.readMapBegin(); return try texts(count, key, value)
+    case .struct:
+      _ = try proto.readStructBegin()
+      var fields = ""
+      while case let (_, field, id) = try proto.readFieldBegin(), field != .stop {
+        fields += "\(id): \(try text(of: field, from: proto)), "
+      }
+      try proto.readStructEnd()
+      return fields
+    default: return ""
+    }
+  }
+
+  func testReadsInPlaceWhatIsInMemory() throws {
+    for makeProtocol in makeProtocols {
+      try writeMessage(to: makeProtocol(transport))
+      let source = CountingTransport(readBuffer: transport.writeBuffer)
+      transport.reset()
+      let proto = makeProtocol(source)
+      _ = try proto.readMessageBegin()
+      XCTAssert(try text(of: .struct, from: proto).hasSuffix("12: [[\"[97]\", \"1\"]], "))
+      XCTAssertEqual(source.bytesRemainingInBuffer, 0, "\(proto)")
+      XCTAssertEqual(source.calls, 0, "\(proto) made a Data for every value")
+    }
+  }
+
+  /// A transport can lend what it has in memory, but it does not have to. That makes no difference
+  /// for a value, for an error, or for where the next value begins.
+  func testValuesAreTheSameWithEveryTransport() throws {
+    for makeProtocol in makeProtocols {
+      func check(_ bytes: Data, _ type: TType, limit: Int = 1000) {
+        func result(_ wrap: (TMemoryBufferTransport) -> TTransport) -> String {
+          let memory = TMemoryBufferTransport(readBuffer: bytes)
+          memory.configuration.maxMessageSize = limit
+          let proto = makeProtocol(wrap(memory))
+          let value = Result { type == .struct ? "\(try proto.readMessageBegin())" : "" }
+            .flatMap { name in Result { name + (try text(of: type, from: proto)) } }
+          return "\(value), \(memory.bytesRemainingInBuffer) bytes left"
+        }
+        XCTAssertEqual(result { $0 }, result { PlainTransport($0) }, "\([UInt8](bytes)), \(limit)")
+      }
+      try writeMessage(to: makeProtocol(transport))
+      let message = transport.writeBuffer
+      transport.reset()
+      for size in 0...message.count {
+        check(message.prefix(size), .struct)
+        check(message, .struct, limit: size)
+      }
+      // Varints of any length, and too few bytes for the other numbers
+      for size in 0...12 {
+        for last in [0x00, 0x01, 0x7F, 0x80, 0xFF] as [UInt8] {
+          for type in [.i8, .i16, .i32, .i64, .double, .string] as [TType] {
+            check(Data(repeating: 0x81, count: size) + [last, 1, 2, 3], type)
+            check(Data(repeating: 0xFF, count: size) + [last], type, limit: 5)
+          }
+        }
+      }
+    }
+  }
+
+  /// If a value were a slice of its message, the whole message would stay in memory with it.
+  func testBinariesAreCopied() throws {
+    for makeProtocol in makeProtocols {
+      try makeProtocol(transport).write(Data([1, 2, 3]))
+      try makeProtocol(transport).write(Data([4, 5]))
+      turnAround()
+      _ = try makeProtocol(transport).read() as Data
+      let second: Data = try makeProtocol(transport).read()
+      XCTAssertEqual(second, Data([4, 5]))
+      XCTAssertEqual(second.startIndex, 0)
+      transport.reset()
+    }
+  }
+
+  func testReadsFromTheTransportThatWasSetLast() throws {
+    for var proto in protocols {
+      try proto.write("second")
+      let second = transport.writeBuffer
+      transport.reset()
+      try proto.write("first")
+      turnAround()
+      proto.transport = TMemoryBufferTransport(readBuffer: second)
+      XCTAssertEqual(try proto.read() as String, "second", "\(proto)")
+      transport.reset()
+    }
+  }
+
   func testReadsTheNextMessageAfterAnError() throws {
     for proto in protocols {
       try writeMessage(to: proto)

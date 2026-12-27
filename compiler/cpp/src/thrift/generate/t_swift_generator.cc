@@ -2400,14 +2400,7 @@ void t_swift_generator::generate_swift_service_client_recv_function_implementati
 
     indent(out) << "try inProtocol.readMessageEnd()" << '\n' << '\n';
 
-    // Careful, only return _result if not a void function
-    if (!tfunction->get_returntype()->is_void()) {
-      indent(out) << "if let success = result.success";
-      block_open(out);
-      indent(out) << "return success" << '\n';
-      block_close(out);
-    }
-
+    // Exceptions first: a reply that has a result as well must not hide them.
     t_struct* xs = tfunction->get_xceptions();
     const vector<t_field*>& xceptions = xs->get_members();
     vector<t_field*>::const_iterator x_iter;
@@ -2420,8 +2413,12 @@ void t_swift_generator::generate_swift_service_client_recv_function_implementati
       block_close(out);
     }
 
-    // If you get here it's an exception, unless a void function
+    // Careful, only return result.success if not a void function
     if (!tfunction->get_returntype()->is_void()) {
+      indent(out) << "if let success = result.success";
+      block_open(out);
+      indent(out) << "return success" << '\n';
+      block_close(out);
       indent(out) << "throw TApplicationError(error: .missingResult(methodName: \""
                   << tfunction->get_name() << "\"))" << '\n';
     }

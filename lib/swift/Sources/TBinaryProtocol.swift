@@ -29,7 +29,11 @@ public class TBinaryProtocol: TProtocol, TKeyReadingProtocol {
   /// messages, see `TConfiguration.maxMessageSize`.
   public var messageSizeLimit: UInt32  = 0
   
-  public var transport: TTransport
+  public var transport: TTransport {
+    didSet { lender = transport as? TLendingTransport }
+  }
+  /// The transport, if it can lend what it has in memory
+  private var lender: TLendingTransport?
   public var recursionDepth: Int = 0
   
   // class level properties for setting global config (useful for server in lieu of Factory design)
@@ -53,18 +57,34 @@ public class TBinaryProtocol: TProtocol, TKeyReadingProtocol {
   
   public required init(on transport: TTransport) {
     self.transport = transport
+    lender = transport as? TLendingTransport
     self.strictWrite = TBinaryProtocol.strictWrite
     self.strictRead = TBinaryProtocol.strictRead
   }
   
+  /// Reads `size` bytes. The result can be a slice of what the transport has in memory.
   private func readBytes(_ size: Int) throws -> Data {
     budget.beginValue(in: self)
     try budget.take(size, in: self)
+    if let bytes = lender?.take(size: size) {
+      return bytes
+    }
     var data = Data()
     try ProtocolTransportTry(error: TProtocolError(message: "Transport Read Failed")) {
       data = try self.transport.readPieces(size: size)
     }
     return data
+  }
+
+  /// Reads a number of at most 8 bytes, the highest one first.
+  private func readNumber<T: FixedWidthInteger>() throws -> T {
+    return try readBytes(MemoryLayout<T>.size).withUnsafeBytes { bytes in
+      var number: T = 0
+      for byte in bytes {
+        number = number << 8 | T(truncatingIfNeeded: byte)
+      }
+      return number
+    }
   }
 
   /// Reads the size of a string or a binary.
@@ -236,46 +256,23 @@ public class TBinaryProtocol: TProtocol, TKeyReadingProtocol {
   }
   
   public func read() throws -> UInt8 {
-    let buff = try readBytes(1)
-    return buff[0]
+    return try readNumber()
   }
   
   public func read() throws -> Int8 {
-    let buff = try readBytes(1)
-    return buff.withUnsafeBytes { pntr in
-      return pntr.load(as: Int8.self)
-    }
+    return try readNumber()
   }
   
   public func read() throws -> Int16 {
-    let buff = try readBytes(2)
-    var ret = Int16(buff[0] & 0xff) << 8
-    ret |=    Int16(buff[1] & 0xff)
-    return ret
+    return try readNumber()
   }
   
   public func read() throws -> Int32 {
-    let buff = try readBytes(4)
-    var ret = Int32(buff[0] & 0xff) << 24
-    ret |=    Int32(buff[1] & 0xff) << 16
-    ret |=    Int32(buff[2] & 0xff) << 8
-    ret |=    Int32(buff[3] & 0xff)
-    
-    return ret
+    return try readNumber()
   }
   
   public func read() throws -> Int64 {
-    let buff = try readBytes(8)
-    var ret = Int64(buff[0] & 0xff) << 56
-    ret |=    Int64(buff[1] & 0xff) << 48
-    ret |=    Int64(buff[2] & 0xff) << 40
-    ret |=    Int64(buff[3] & 0xff) << 32
-    ret |=    Int64(buff[4] & 0xff) << 24
-    ret |=    Int64(buff[5] & 0xff) << 16
-    ret |=    Int64(buff[6] & 0xff) << 8
-    ret |=    Int64(buff[7] & 0xff)
-    
-    return ret
+    return try readNumber()
   }
   
   public func read() throws -> Double {
@@ -285,7 +282,8 @@ public class TBinaryProtocol: TProtocol, TKeyReadingProtocol {
   }
   
   public func read() throws -> Data {
-    return try readBytes(try readSize())
+    let bytes = try readBytes(try readSize())
+    return bytes.subdata(in: bytes.startIndex..<bytes.endIndex)
   }
   
   public func read() throws -> UUID {

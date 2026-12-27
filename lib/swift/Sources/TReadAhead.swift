@@ -29,6 +29,32 @@ protocol TLendingTransport {
   func consume(size: Int)
 }
 
+extension TLendingTransport {
+  /// Takes the next `size` bytes, if all of them are in memory. The result is a slice of what the
+  /// transport has: copy it if a program gets it, or the whole message stays in memory.
+  func take(size: Int) -> Data? {
+    let bytes = borrow(size: size)
+    guard bytes.count == size else {
+      return nil
+    }
+    consume(size: size)
+    return bytes
+  }
+}
+
+extension Data {
+  /// Returns at most `size` of the bytes that come after the first `offset` ones, without a copy.
+  @inline(__always)
+  func lend(size: Int, after offset: Int) -> Data {
+    guard size > 0 && offset < count else {
+      return Data()
+    }
+    // These bytes may be a slice of a larger buffer, whose first index is not 0.
+    let start = startIndex + offset
+    return self[start..<start + Swift.min(size, count - offset)]
+  }
+}
+
 /// What a transport has read from its socket before anybody asked for it.
 ///
 /// The protocols read most values on their own, and TJSONProtocol even most characters. A system
@@ -55,7 +81,7 @@ struct TReadAhead {
   }
 
   func borrow(size: Int) -> Data {
-    return bytes[position..<position + min(size, bytes.count - position)]
+    return bytes.lend(size: size, after: position)
   }
 
   mutating func consume(size: Int) {

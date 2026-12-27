@@ -23,7 +23,11 @@ public class TFramedTransport: TTransport, TLendingTransport {
   public static let headerSize    = 4
   public static let initFrameSize = 1024
 
-  public var transport: TTransport
+  public var transport: TTransport {
+    didSet { lender = transport as? TLendingTransport }
+  }
+  /// The transport, if it can lend what it has in memory
+  private var lender: TLendingTransport?
   private var writeBuffer = Data()
   private var ownConfiguration: TConfiguration?
 
@@ -41,11 +45,13 @@ public class TFramedTransport: TTransport, TLendingTransport {
 
   public init(transport: TTransport, maxSize: Int) {
     self.transport = transport
+    lender = transport as? TLendingTransport
     self.maxSize = maxSize
   }
 
   public init(transport: TTransport) {
     self.transport = transport
+    lender = transport as? TLendingTransport
     self.maxSize = nil
   }
 
@@ -79,12 +85,11 @@ public class TFramedTransport: TTransport, TLendingTransport {
   }
 
   func borrow(size: Int) -> Data {
-    let lender = transport as? TLendingTransport
     return lender?.borrow(size: min(size, max(0, remainingBytes))) ?? Data()
   }
 
   func consume(size: Int) {
-    (transport as? TLendingTransport)?.consume(size: size)
+    lender?.consume(size: size)
     remainingBytes -= size
   }
 

@@ -261,14 +261,15 @@ public extension TProtocol {
 extension String {
   /// The text of UTF-8 bytes, or nil if they are not valid. Foundation leaves out a byte order
   /// mark at the start; this keeps it.
-  init?<Bytes: Collection>(utf8 bytes: Bytes) where Bytes.Element == UInt8 {
-    guard bytes.starts(with: [0xEF, 0xBB, 0xBF]) else {
-      self.init(bytes: bytes, encoding: .utf8)
-      return
-    }
+  init?<Bytes: ContiguousBytes & Collection>(utf8 bytes: Bytes) where Bytes.Element == UInt8 {
     self.init(decoding: bytes, as: UTF8.self)
     // Bytes that are not valid have been replaced.
-    guard self.utf8.elementsEqual(bytes) else {
+    let isValid = withUTF8 { text in
+      bytes.withUnsafeBytes {
+        $0.count == text.count && ($0.isEmpty || memcmp($0.baseAddress!, text.baseAddress!, $0.count) == 0)
+      }
+    }
+    guard isValid else {
       return nil
     }
   }
