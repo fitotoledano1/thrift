@@ -256,3 +256,33 @@ of a set, while other languages may keep both.
 - [x] Default Values
 - [ ] no_strict mode - TODO
 - [x] Namespacing - One module for each namespace, with the option `namespaced`
+
+## Breaking Changes
+### Since 0.23.0
+0.24.0 and 0.25.0 did not have this library (THRIFT-5864). Generate your code again: code from the
+compiler of 0.23.0 still builds, but lacks most of what follows.
+
+On the wire:
+- The binary and the compact protocol write a `uuid` in network byte order, as the specification says.
+  Its two halves were swapped, so 0.23.0 reads another value.
+- If a handler throws an error that the IDL does not declare, the client gets a `TApplicationError`
+  with the code `internalError`. It used to get no reply.
+- `TApplicationError` has the codes of the other languages for `invalidTransform` (8) and
+  `invalidProtocol` (9). They were swapped.
+
+For programs:
+- Swift 6.0 or later is needed.
+- Messages, frames and nested structs over a limit are refused, see [Limits](#limits).
+- A field that the data leaves out has its default value unless it is `required`, see
+  [Default values](#default-values). It used to be `nil` if it was `optional`, and otherwise the
+  struct could not be read.
+- A server calls the handler of a one-way function. It used to ignore the call.
+- A client throws a `TApplicationError` if a reply does not belong to its call.
+- `TSocketTransport` closes the connection when a read or a write fails. Its `write(data:)` can throw.
+- `THTTPSessionTransport` calls `responseValidate` for every response, and reports `timedOut` only for
+  a timeout.
+- TLS needs version 1.2 or later.
+- A subclass of `TSocketServer` that overrides an initializer has to take the new parameters
+  `configuration` and `clientTimeout`.
+- If two values of an enum have the same number, a `switch` has one case for both, see [Names](#names).
+- With the option `namespaced`, a Swift file has the name of its IDL file.
