@@ -35,4 +35,18 @@ final class EnumTests: XCTestCase {
     let input = TBinaryProtocol(on: TMemoryBufferTransport(readBuffer: Data([0])))
     XCTAssertEqual(try EnumFields.read(from: input).zeroLast, .zero)
   }
+
+  func testValuesWithTheSameNumberAreEqual() throws {
+    XCTAssertEqual(Level.low, .minor)
+    XCTAssertEqual(Level(rawValue: 1), .minor)
+    XCTAssertEqual(Level.minor.rawValue, 1)
+    XCTAssertNotEqual(Level.minor, .high)
+    XCTAssertEqual(MINOR_LEVEL, .low)
+    XCTAssertEqual(LEVELS[.low], "minor")
+
+    let transport = TMemoryBufferTransport()
+    try LEVELS.write(to: TBinaryProtocol(on: transport))
+    transport.reset(readBuffer: transport.writeBuffer)
+    XCTAssertEqual(try TMap<Level, String>.read(from: TBinaryProtocol(on: transport)), LEVELS)
+  }
 }

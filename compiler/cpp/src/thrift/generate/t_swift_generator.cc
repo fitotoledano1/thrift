@@ -633,15 +633,24 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
   f_decl_ << indent() << "public enum " << name << " : TEnum";
   block_open(f_decl_);
 
-  vector<t_enum_value*> constants = tenum->get_constants();
+  // Two cases would not be equal. So only the first name of a number is a case.
+  vector<t_enum_value*> constants;
+  string other_names;
   vector<t_enum_value*>::iterator c_iter;
-  // An enum without values has it too: no code could use a Swift enum without cases.
-  bool has_unknown_case = safe_enums_ || constants.empty();
   string unknown_case = "unknown";
-  for (c_iter = constants.begin(); c_iter != constants.end(); ++c_iter) {
-    if (enum_case_name(tenum, *c_iter) == unknown_case) {
+  for (t_enum_value* constant : tenum->get_constants()) {
+    string case_name = enum_case_name(tenum, constant);
+    c_iter = std::find_if(constants.begin(), constants.end(), [constant](t_enum_value* other) {
+      return other->get_value() == constant->get_value();
+    });
+    if (c_iter == constants.end()) {
+      constants.push_back(constant);
+    } else {
+      other_names += indent() + "public static var " + case_name + ": " + name + " { return ."
+                     + enum_case_name(tenum, *c_iter) + " }\n";
+    }
+    if (case_name == unknown_case) {
       unknown_case = "unknownValue"; // no other name has a capital letter
-      break;
     }
   }
 
@@ -649,11 +658,13 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
     f_decl_ << indent() << "case " << enum_case_name(tenum, *c_iter) << '\n';
   }
 
+  // An enum without values has it too: no code could use a Swift enum without cases.
+  bool has_unknown_case = safe_enums_ || constants.empty();
   // unknown associated value case for safety and similar behavior to other languages
   if (has_unknown_case) {
     f_decl_ << indent() << "case " << unknown_case << "(" << library_name("Int32") << ")" << '\n';
   }
-  f_decl_ << '\n';
+  f_decl_ << other_names << '\n';
 
   // TSerializable read(from:)
   f_decl_ << indent() << "public static func read(from proto: TProtocol) throws -> " << name;

@@ -205,6 +205,16 @@ struct EnumFields {
   2: ZeroLast zeroLast
 }
 
+/** Two names for the same number */
+enum Level {
+  LOW = 1,
+  MINOR = 1,
+  HIGH = 2
+}
+
+const Level MINOR_LEVEL = Level.MINOR
+const map<Level, string> LEVELS = {Level.MINOR: "minor", Level.HIGH: "high"}
+
 // Names that are keywords in Swift
 
 enum repeat {
