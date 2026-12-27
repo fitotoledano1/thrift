@@ -96,6 +96,28 @@ final class ClientTests: XCTestCase {
     }
   }
 
+  /// A server should only send one of them.
+  func testDeclaredExceptionNextToAResultIsThrown() throws {
+    let expected = BaseError(reason: "declared")
+    for makeProtocol in factories {
+      let replies = TMemoryBufferTransport()
+      let server = makeProtocol(replies)
+      try server.writeMessageBegin(name: "fail", type: .reply, sequenceID: 1)
+      try server.writeStructBegin(name: "")
+      try server.writeFieldValue(Int32(5), name: "", type: .i32, id: 0)
+      try server.writeFieldValue(expected, name: "", type: .struct, id: 1)
+      try server.writeFieldStop()
+      try server.writeStructEnd()
+      try server.writeMessageEnd()
+
+      let transport = TMemoryBufferTransport(readBuffer: replies.writeBuffer)
+      let client = FailingServiceClient(inoutProtocol: makeProtocol(transport))
+      XCTAssertThrowsError(try client.fail(how: ""), "\(server)") { error in
+        XCTAssertEqual(error as? BaseError, expected, "\(server): \(error)")
+      }
+    }
+  }
+
   func testClientCountsItsMessages() throws {
     let transport = TMemoryBufferTransport()
     let client = OnewayServiceClient(inoutProtocol: TBinaryProtocol(on: transport))
