@@ -3878,8 +3878,8 @@ void t_swift_generator::populate_reserved_words() {
  */
 string t_swift_generator::member(const string& object, t_field* tfield) {
   string name = maybe_escape_identifier(tfield->get_name());
-  // hash(into:) has a parameter called hasher
-  if (!object.empty() || name == "hasher") {
+  // hash(into:) has a parameter called hasher, and self alone is the whole struct
+  if (!object.empty() || name == "hasher" || name == "`self`") {
     name = (object.empty() ? "self" : object) + "." + name;
   }
   return name;
