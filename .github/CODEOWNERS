@@ -151,7 +151,7 @@
 # OCaml:        /lib/ocaml/ /test/ocaml/ /tutorial/ocaml/
 # Perl:         /lib/perl/ /test/perl/  /tutorial/perl/
 # Smalltalk:    /lib/st/
-# Swift:		/lib/swift/   /test/swift/   /tutorial/swift/    
+# Swift:        /lib/swift/ /test/swift/ /tutorial/swift/
 
 # ── CI / GitHub Actions ───────────────────────────────────────
 /.github/                     @fishy @Jens-G @jimexist

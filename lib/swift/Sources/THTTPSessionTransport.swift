@@ -36,53 +36,53 @@ public class THTTPSessionTransport: TAsyncTransport, TLendingTransport {
 
     /// The limits that new transports get.
     public var configuration = TConfiguration()
-    
+
     var session: URLSession
     var url: URL
-    
+
     public class func setupDefaultsForSessionConfiguration(_ config: URLSessionConfiguration, withProtocolName protocolName: String?) {
       var thriftContentType = "application/x-thrift"
-      
+
       if let protocolName = protocolName {
         thriftContentType += "; p=\(protocolName)"
       }
-      
+
       config.requestCachePolicy = .reloadIgnoringLocalCacheData
       config.urlCache = nil
-      
+
       config.httpShouldUsePipelining  = true
       config.httpShouldSetCookies     = true
       config.httpAdditionalHeaders    = ["Content-Type": thriftContentType,
                                          "Accept": thriftContentType,
                                          "User-Agent": "Thrift/Swift (Session)"]
-      
-      
+
+
     }
-    
+
     public init(session: URLSession, url: URL) {
       self.session = session
       self.url = url
     }
-    
+
     public func newTransport() -> THTTPSessionTransport {
       return THTTPSessionTransport(factory: self)
     }
-    
+
     func validateResponse(_ response: HTTPURLResponse?, data: Data?) throws {
       try responseValidate?(response, data)
     }
-    
+
     func taskWithRequest(_ request: URLRequest, completionHandler: @escaping (Data?, URLResponse?, Error?) -> ()) throws -> URLSessionTask {
-      
+
       let newTask: URLSessionTask? = session.dataTask(with: request, completionHandler: completionHandler)
       if let newTask = newTask {
         return newTask
       } else {
         throw TTransportError(error: .unknown, message: "Failed to create session data task")
       }
-    }    
+    }
   }
-  
+
   /// The limits for what is read from this transport. A response that is larger
   /// than maxMessageSize ends the call with an error.
   public var configuration: TConfiguration
@@ -91,12 +91,12 @@ public class THTTPSessionTransport: TAsyncTransport, TLendingTransport {
   var requestData = Data()
   var responseData = Data()
   var responseDataOffset: Int = 0
-  
+
   init(factory: Factory) {
     self.factory = factory
     self.configuration = factory.configuration
   }
-  
+
   public func readAll(size: Int) throws -> Data {
     let read = try self.read(size: size)
     if read.count != size {
@@ -104,7 +104,7 @@ public class THTTPSessionTransport: TAsyncTransport, TLendingTransport {
     }
     return read
   }
-  
+
   public func read(size: Int) throws -> Data {
     guard size >= 0 else {
       throw TTransportError(error: .negativeSize, message: "Cannot read \(size) bytes")
@@ -123,17 +123,17 @@ public class THTTPSessionTransport: TAsyncTransport, TLendingTransport {
   func consume(size: Int) {
     responseDataOffset += size
   }
-  
+
   public func write(data: Data) throws {
     requestData.append(data)
   }
-  
+
   public func flush(_ completed: @escaping (TAsyncTransport, Error?) -> Void) {
     var error: Error?
     var task: URLSessionTask?
     var timer: DispatchSourceTimer?
     let limit = configuration.maxMessageSize
-    
+
     var request = URLRequest(url: factory.url)
     request.httpMethod = "POST"
     request.httpBody =  requestData
@@ -170,7 +170,7 @@ public class THTTPSessionTransport: TAsyncTransport, TLendingTransport {
             completed(self, error)
             return
         }
-        
+
         // Check status code
         if let httpResponse = response as? HTTPURLResponse {
           if taskError == nil && httpResponse.statusCode != 200 {
@@ -180,25 +180,25 @@ public class THTTPSessionTransport: TAsyncTransport, TLendingTransport {
               error = THTTPTransportError(error: .invalidStatus(statusCode: httpResponse.statusCode))
             }
           }
-          
+
           // Allow factory to check
           do {
             try self.factory.validateResponse(httpResponse, data: data)
           } catch let validateError {
             error = validateError
           }
-          
+
           if error == nil {
             self.responseData = data ?? Data()
           }
           completed(self, error)
         }
       })
-      
+
     } catch let taskError {
       error = taskError
     }
-    
+
     if let error = error, task == nil {
       completed(self, error)
     }
@@ -234,14 +234,14 @@ public class THTTPSessionTransport: TAsyncTransport, TLendingTransport {
   public func flush() throws {
     let completed = DispatchSemaphore(value: 0)
     var internalError: Error?
-    
+
     flush() { _, error in
       internalError = error
       completed.signal()
     }
-    
+
     _ = completed.wait(timeout: DispatchTime.distantFuture)
-    
+
     if let error = internalError {
       throw error
     }

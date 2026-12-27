@@ -163,9 +163,9 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
 
     // throw away our socket
     CFSocketInvalidate(sock)
-    
+
     print("TSocketServer: Listening on TCP port \(port)")
-    
+
     startAccepting()
   }
 
@@ -202,7 +202,7 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
 
       print("TSocketServer: Listening on unix path \(path)")
   }
-  
+
   /// Stops the server, which runs until then. It accepts no more clients, and when
   /// this returns, its port is free again. A client still gets the answer to a call
   /// that the server is working on, and then its connection ends.

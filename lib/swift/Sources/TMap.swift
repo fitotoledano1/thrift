@@ -25,25 +25,25 @@ public struct TMap<Key : TSerializable & Hashable, Value : TSerializable & Hasha
   public typealias Indices = Storage.Indices
   public typealias SubSequence = Storage.SubSequence
   internal var storage = Storage()
-  
+
   /// Mark: Be Like Dictionary
-  
+
   public func indexForKey(_ key: Key) -> Index? {
     return storage.index(forKey: key)
   }
-  
+
   public mutating func updateValue(_ value: Value, forKey key: Key) -> Value? {
     return storage.updateValue(value, forKey: key)
   }
-  
+
   public mutating func removeValueForKey(_ key: Key) -> Value? {
     return storage.removeValue(forKey: key)
   }
-  
+
   public init(minimumCapacity: Int) {
     storage = Storage(minimumCapacity: minimumCapacity)
   }
-  
+
   /// init from Dictionary<K,V>
   public init(_ dict: [Key: Value]) {
     storage = dict
@@ -53,7 +53,7 @@ public struct TMap<Key : TSerializable & Hashable, Value : TSerializable & Hasha
   public var dictionary: [Key: Value] {
     return storage
   }
-  
+
   public subscript (key: Key) -> Value? {
     get {
       return storage[key]
@@ -62,47 +62,47 @@ public struct TMap<Key : TSerializable & Hashable, Value : TSerializable & Hasha
       storage[key] = newValue
     }
   }
-  
+
   /// Mark: Collection
-  
+
   public var indices: Indices {
     return storage.indices
   }
-  
+
   public func distance(from start: Index, to end: Index) -> IndexDistance {
     return storage.distance(from: start, to: end)
   }
-  
+
   public func index(_ i: Index, offsetBy n: IndexDistance) -> Index {
     return storage.index(i, offsetBy: n)
   }
-  
+
   public func index(_ i: Index, offsetBy n: IndexDistance, limitedBy limit: Index) -> Index? {
     return storage.index(i, offsetBy: n, limitedBy: limit)
   }
-  
+
   public subscript(position: Index) -> Element {
     return storage[position]
   }
-  
+
   /// Mark: IndexableBase
-  
+
   public var startIndex: Index { return storage.startIndex }
   public var endIndex: Index { return storage.endIndex }
   public func index(after i: Index) -> Index {
     return storage.index(after: i)
   }
-  
+
   public func formIndex(after i: inout Index) {
     storage.formIndex(after: &i)
   }
-  
+
   public subscript(bounds: Range<Index>) -> SubSequence {
     return storage[bounds]
   }
-  
+
   /// Mark: DictionaryLiteralConvertible
-  
+
   public init(dictionaryLiteral elements: (Key, Value)...) {
     storage = Storage()
     for (key, value) in elements {
@@ -115,14 +115,14 @@ public struct TMap<Key : TSerializable & Hashable, Value : TSerializable & Hasha
   public func hash(into hasher: inout Hasher) {
     hasher.combine(storage)
   }
-  
+
   /// Mark: TSerializable
-  
+
   public static var thriftType : TType { return .map }
   public init() {
     storage = Storage()
   }
-   
+
   public static func read(from proto: TProtocol) throws -> TMap {
 
     let (keyType, valueType, size) = try proto.readMapBegin()
@@ -159,7 +159,7 @@ public struct TMap<Key : TSerializable & Hashable, Value : TSerializable & Hasha
     try proto.readMapEnd()
     return map
   }
-  
+
   public func write(to proto: TProtocol) throws {
     try proto.writeMapBegin(keyType: Key.thriftType,
                             valueType: Value.thriftType, size: Int32(self.count))
@@ -174,15 +174,15 @@ public struct TMap<Key : TSerializable & Hashable, Value : TSerializable & Hasha
 /// Mark: CustomStringConvertible, CustomDebugStringConvertible
 
 extension TMap : CustomStringConvertible, CustomDebugStringConvertible {
-  
+
   public var description : String {
     return storage.description
   }
-  
+
   public var debugDescription : String {
     return storage.debugDescription
   }
-  
+
 }
 
 /// Mark: Equatable

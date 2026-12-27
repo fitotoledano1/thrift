@@ -40,24 +40,24 @@ fileprivate extension RunLoopMode {
 
     public var input: InputStream? = nil
     public var output: OutputStream? = nil
-    
+
     public init(inputStream: InputStream?, outputStream: OutputStream?) {
       input   = inputStream
       output  = outputStream
     }
-    
+
     public convenience init(inputStream: InputStream?) {
       self.init(inputStream: inputStream, outputStream: nil)
     }
-    
+
     public convenience init(outputStream: OutputStream?) {
       self.init(inputStream: nil, outputStream: outputStream)
     }
-    
+
     deinit {
       close()
     }
-    
+
     public func readAll(size: Int) throws -> Data {
       let data = try read(size: size)
       guard data.count == size else {
@@ -98,7 +98,7 @@ fileprivate extension RunLoopMode {
       guard let output = output else {
         throw TTransportError(error: .notOpen)
       }
-      
+
       var offset = 0
       while offset < data.count {
         let bytesWritten = data.withUnsafeBytes {
@@ -113,30 +113,30 @@ fileprivate extension RunLoopMode {
         offset += bytesWritten
       }
     }
-    
-    
+
+
     public func flush() throws {
       return
     }
-    
+
     public func isOpen() throws -> Bool {
       return input != nil || output != nil
     }
-    
+
     public func close() {
-      
+
       if input != nil {
         // Close and reset inputstream
         if let cf: CFReadStream = input {
           CFReadStreamSetProperty(cf, .shouldCloseNativeSocket, kCFBooleanTrue)
         }
-        
+
         input?.delegate = nil
         input?.close()
         input?.remove(from: .current, forMode: .default)
         input = nil
       }
-      
+
       if output != nil {
         // Close and reset output stream
         if let cf: CFWriteStream = output {

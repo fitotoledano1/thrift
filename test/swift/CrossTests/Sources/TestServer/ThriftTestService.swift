@@ -23,7 +23,7 @@ class ThriftTestImpl : ThriftTest {
 
   /// Prints "testVoid()" and returns nothing.
   ///
-  /// - Throws: 
+  /// - Throws:
   func testVoid() throws {
     print("testVoid()")
   }
@@ -33,9 +33,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return string - returns the string 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: String
-  /// - Throws: 
+  /// - Throws:
   func testString(thing: String) throws -> String {
     print("testString(\"\(thing)\")")
     return thing
@@ -46,9 +46,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return bool  - returns the bool 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: Bool
-  /// - Throws: 
+  /// - Throws:
   func testBool(thing: Bool) throws -> Bool {
     print("testBool\"(\(thing ? "true" : "false")\")")
     return thing
@@ -60,9 +60,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return i8 - returns the i8/byte 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: Int8
-  /// - Throws: 
+  /// - Throws:
   func testByte(thing: Int8) throws -> Int8 {
     print("testByte(\"\(thing)\")")
     return thing
@@ -74,9 +74,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return i32 - returns the i32 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: Int32
-  /// - Throws: 
+  /// - Throws:
   func testI32(thing: Int32) throws -> Int32 {
     print("testI32(\"\(thing)\")")
     return thing
@@ -88,9 +88,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return i64 - returns the i64 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: Int64
-  /// - Throws: 
+  /// - Throws:
   func testI64(thing: Int64) throws -> Int64 {
     print("testI64(\"\(thing)\")")
     return thing
@@ -102,9 +102,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return double - returns the double 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: Double
-  /// - Throws: 
+  /// - Throws:
   func testDouble(thing: Double) throws -> Double {
     print("testDouble(\"\(thing)\")")
     return thing
@@ -116,9 +116,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return binary  - returns the binary 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: Data
-  /// - Throws: 
+  /// - Throws:
   func testBinary(thing: Data) throws -> Data {
     print("testBinary(\"\(thing)\")")
     return thing
@@ -130,9 +130,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return Xtruct - returns the Xtruct 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: Xtruct
-  /// - Throws: 
+  /// - Throws:
   func testStruct(thing: Xtruct) throws -> Xtruct {
     print("testStruct({\([thing.string_thing, "\(thing.byte_thing)", "\(thing.i32_thing)", "\(thing.i64_thing)"].joined(separator: ", "))})")
     return thing
@@ -144,9 +144,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return Xtruct2 - returns the Xtruct2 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: Xtruct2
-  /// - Throws: 
+  /// - Throws:
   func testNest(thing: Xtruct2) throws -> Xtruct2 {
     print("testNest(\(thing)")
     return thing
@@ -159,9 +159,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return map<i32,i32> - returns the map<i32,i32> 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: TMap<Int32, Int32>
-  /// - Throws: 
+  /// - Throws:
   func testMap(thing: TMap<Int32, Int32>) throws -> TMap<Int32, Int32> {
     print("testMap(\(thing)")
     return thing
@@ -174,9 +174,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return map<string,string> - returns the map<string,string> 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: TMap<String, String>
-  /// - Throws: 
+  /// - Throws:
   func testStringMap(thing: TMap<String, String>) throws -> TMap<String, String> {
     print("testStringMap(\(thing)")
     return thing
@@ -189,9 +189,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return set<i32> - returns the set<i32> 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: TSet<Int32>
-  /// - Throws: 
+  /// - Throws:
   func testSet(thing: TSet<Int32>) throws -> TSet<Int32> {
     print("testSet\(thing)")
     return thing
@@ -204,9 +204,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return list<i32> - returns the list<i32> 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: TList<Int32>
-  /// - Throws: 
+  /// - Throws:
   func testList(thing: TList<Int32>) throws -> TList<Int32> {
     print("testList\(thing)")
     return thing
@@ -218,9 +218,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return Numberz - returns the Numberz 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: Numberz
-  /// - Throws: 
+  /// - Throws:
   func testEnum(thing: Numberz) throws -> Numberz {
     print("testEnum\(thing.rawValue)")
     return thing
@@ -232,9 +232,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return UserId - returns the UserId 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: UserId
-  /// - Throws: 
+  /// - Throws:
   func testTypedef(thing: UserId) throws -> UserId {
     print("testTypedef(\(thing)")
     return thing
@@ -247,9 +247,9 @@ class ThriftTestImpl : ThriftTest {
   ///   {-4 => {-4 => -4, -3 => -3, -2 => -2, -1 => -1, }, 4 => {1 => 1, 2 => 2, 3 => 3, 4 => 4, }, }
   ///
   /// - Parameters:
-  ///   - hello: 
+  ///   - hello:
   /// - Returns: TMap<Int32, TMap<Int32, Int32>>
-  /// - Throws: 
+  /// - Throws:
   func testMapMap(hello: Int32) throws -> TMap<Int32, TMap<Int32, Int32>> {
     print("testMapMap(\(hello)")
     return TMap<Int32, TMap<Int32, Int32>>([
@@ -269,9 +269,9 @@ class ThriftTestImpl : ThriftTest {
   /// @return map<UserId, map<Numberz,Insanity>> - a map with the above values
   ///
   /// - Parameters:
-  ///   - argument: 
+  ///   - argument:
   /// - Returns: TMap<UserId, TMap<Numberz, Insanity>>
-  /// - Throws: 
+  /// - Throws:
   func testInsanity(argument: Insanity) throws -> TMap<UserId, TMap<Numberz, Insanity>> {
     return TMap<UserId, TMap<Numberz, Insanity>>([
       1: [
@@ -296,14 +296,14 @@ class ThriftTestImpl : ThriftTest {
   ///    and i64_thing = arg2
   ///
   /// - Parameters:
-  ///   - arg0: 
-  ///   - arg1: 
-  ///   - arg2: 
-  ///   - arg3: 
-  ///   - arg4: 
-  ///   - arg5: 
+  ///   - arg0:
+  ///   - arg1:
+  ///   - arg2:
+  ///   - arg3:
+  ///   - arg4:
+  ///   - arg5:
   /// - Returns: Xtruct
-  /// - Throws: 
+  /// - Throws:
   func testMulti(arg0: Int8, arg1: Int32, arg2: Int64, arg3: TMap<Int16, String>, arg4: Numberz, arg5: UserId) throws -> Xtruct {
     print("testMulti()")
     return Xtruct(string_thing: "Hello2", byte_thing: arg0, i32_thing: arg1, i64_thing: arg2)
@@ -317,7 +317,7 @@ class ThriftTestImpl : ThriftTest {
   /// else do not throw anything
   ///
   /// - Parameters:
-  ///   - arg: 
+  ///   - arg:
   /// - Throws: Xception
   func testException(arg: String) throws {
     print("testException(\(arg)")
@@ -337,8 +337,8 @@ class ThriftTestImpl : ThriftTest {
   /// @return Xtruct - an Xtruct with string_thing = arg1
   ///
   /// - Parameters:
-  ///   - arg0: 
-  ///   - arg1: 
+  ///   - arg0:
+  ///   - arg1:
   /// - Returns: Xtruct
   /// - Throws: Xception, Xception2
   func testMultiException(arg0: String, arg1: String) throws -> Xtruct {
@@ -358,14 +358,14 @@ class ThriftTestImpl : ThriftTest {
   /// @param i32 secondsToSleep - the number of seconds to sleep
   ///
   /// - Parameters:
-  ///   - secondsToSleep: 
-  /// - Throws: 
+  ///   - secondsToSleep:
+  /// - Throws:
   func testOneway(secondsToSleep: Int32) throws {
     print("testOneway(\(secondsToSleep)): Sleeping...")
     Thread.sleep(forTimeInterval: TimeInterval(secondsToSleep))
     print("testOneway(\(secondsToSleep)): done sleeping!")
   }
-  
+
   func testUuid(thing: UUID) throws -> UUID {
     print("testUuid(\(thing))")
     return thing
@@ -379,12 +379,11 @@ class SecondServiceImpl : SecondService {
   /// @return string - returns the string 'thing'
   ///
   /// - Parameters:
-  ///   - thing: 
+  ///   - thing:
   /// - Returns: String
-  /// - Throws: 
+  /// - Throws:
   func secondtestString(thing: String) throws -> String {
     print("testString(\"\(thing)\")")
     return "testString(\"\(thing)\")"
   }
 }
-

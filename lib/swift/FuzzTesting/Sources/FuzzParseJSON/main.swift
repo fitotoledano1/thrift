@@ -29,4 +29,4 @@ public struct FuzzParseJSON {
     public static func main() {
         runLibFuzzerDriver(testOneInput: testOneInput)
     }
-} 
+}

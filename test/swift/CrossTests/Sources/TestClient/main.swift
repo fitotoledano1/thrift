@@ -35,7 +35,7 @@ class TestClient {
   var resultCode: Int32 = 0
 
   public init(parameters: TestClientParameters) throws {
-    let transport = try TestClient.getTransport(parameters: parameters)  
+    let transport = try TestClient.getTransport(parameters: parameters)
     let proto = try TestClient.getProtocol(parameters: parameters, transport: transport,
                                            serviceName: "ThriftTest")
     client = ThriftTestClient(inoutProtocol: proto)
@@ -55,7 +55,7 @@ class TestClient {
       }()
     if parameters.transport == .framed {
       return TFramedTransport(transport: socketTransport)
-    } 
+    }
 
     if parameters.transport == .buffered {
       return socketTransport
@@ -105,7 +105,7 @@ class TestClient {
       try testOneway()
       try testOnewayThenNormal()
       try testUuid()
-      
+
     } catch let error {
       print("\(error)")
       resultCode |= Error.unknown.rawValue
@@ -169,7 +169,7 @@ Walon, Winaray, 吴语, isiXhosa, ייִדיש, Yorùbá, Zeêuws, 中文,
 Bân-lâm-gú, 粵語
 """)
   }
-  
+
   func testBool1(_ s1: Bool) throws {
     print("testBool(\(s1))")
     let r1 = try client.testBool(thing: s1)
@@ -178,12 +178,12 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.baseTypes.rawValue
     }
   }
-  
+
   func testBool() throws {
     try testBool1(true)
     try testBool1(false)
   }
-  
+
   func testByte() throws {
     print("testByte")
     if try client.testByte(thing: 63) != 63 {
@@ -193,7 +193,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.baseTypes.rawValue
     }
   }
-  
+
   func testI32() throws {
     print("testI32")
     if try client.testI32(thing: -1) != -1 {
@@ -203,7 +203,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.baseTypes.rawValue
     }
   }
-  
+
   func testI64() throws {
     print("testI64")
     if try client.testI64(thing: 1) != 1 ||
@@ -211,7 +211,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.baseTypes.rawValue
     }
   }
-  
+
   func testDouble() throws {
     print("testDouble")
     for testValue in [-5.235098235, 0, -1, -0.000341012439638598279] {
@@ -220,7 +220,7 @@ Bân-lâm-gú, 粵語
       }
     }
   }
-  
+
   func testBinary() throws {
     print("testBinary")
     let val = Data(Array(0...255))
@@ -228,7 +228,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.baseTypes.rawValue
     }
   }
-  
+
   func testStruct() throws {
     print("testStruct")
     let x = Xtruct(string_thing: "Zero", byte_thing: 1, i32_thing: -3, i64_thing: -5)
@@ -236,7 +236,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.structs.rawValue
     }
   }
-  
+
   func testNest() throws {
     print("testNest")
     let inner = Xtruct(string_thing: "Zero", byte_thing: 1, i32_thing: -3, i64_thing: -5)
@@ -245,7 +245,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.structs.rawValue
     }
   }
-  
+
   func testMap() throws {
     print("testMap")
     let x = TMap<Int32, Int32>([0: 1, 1: 2, 2: 3, 3: 4, -1: -2])
@@ -253,7 +253,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.containers.rawValue
     }
   }
-  
+
   func testSet() throws {
     print("testSet")
     let x = TSet<Int32>([8, 1, 42])
@@ -261,7 +261,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.containers.rawValue
     }
   }
-  
+
   func testList() throws {
     print("testList")
     let x = TList<Int32>([1, 4, 9, -42])
@@ -269,7 +269,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.containers.rawValue
     }
   }
-  
+
   func testEnum() throws {
     print("testEnum")
     let x = Numberz.five
@@ -277,7 +277,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.containers.rawValue
     }
   }
-  
+
   func testTypedef() throws {
     print("testTypedef")
     let x = UserId(bitPattern: 0xffffffffffffff)
@@ -285,7 +285,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.containers.rawValue
     }
   }
-  
+
   func testMapMap() throws {
     print("testMapMap")
     let x = TMap<Int32, TMap<Int32, Int32>>([
@@ -296,7 +296,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.containers.rawValue
     }
   }
-  
+
   func testInsanity() throws {
     print("testInsanity()")
     let argument = Insanity(userMap: [.eight: 8], xtructs: [])
@@ -313,7 +313,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.containers.rawValue
     }
   }
-  
+
   func testMulti() throws {
     print("testMulti")
     let x = Xtruct(string_thing: "Hello2", byte_thing: 74, i32_thing: 0xff00ff, i64_thing: 0xffffffffd0d0)
@@ -321,7 +321,7 @@ Bân-lâm-gú, 粵語
       resultCode |= Error.containers.rawValue
     }
   }
-  
+
   func testException() throws {
     print("testException")
     try client.testException(arg: "Safe")
@@ -336,19 +336,19 @@ Bân-lâm-gú, 粵語
     } catch {
       resultCode |= Error.exceptions.rawValue
     }
-    
+
     do {
       try client.testException(arg: "TException")
       resultCode |= Error.exceptions.rawValue
     } catch is TError {
-      
+
     } catch {
       resultCode |= Error.exceptions.rawValue
     }
-    
+
     try client.testException(arg: "success")
   }
-  
+
   func testMultiException() throws {
     print("testMultiException")
     do {
@@ -361,7 +361,7 @@ Bân-lâm-gú, 粵語
     } catch {
       resultCode |= Error.exceptions.rawValue
     }
-    
+
     do {
       _ = try client.testMultiException(arg0: "Xception2", arg1: "ignore")
     } catch let error as Xception2 {
@@ -370,13 +370,13 @@ Bân-lâm-gú, 粵語
         return
       }
     }
-    
+
     let y = try client.testMultiException(arg0: "success", arg1: "foobar")
     if y.string_thing != "foobar" {
       resultCode |= Error.exceptions.rawValue
     }
   }
-  
+
   func testOneway() throws {
     print("testOneway")
     let start = Date()
@@ -410,7 +410,7 @@ Bân-lâm-gú, 粵語
 
 
 let parameters = try TestClientParameters(arguments: CommandLine.arguments)
-    
+
 if parameters.showHelp {
   parameters.printHelp()
   exit(0)

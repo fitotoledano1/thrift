@@ -35,16 +35,16 @@ public protocol TError : Error, CustomStringConvertible {
   /// Enum for error cases.  Can be typealiased to any conforming enum
   /// or defined nested.
   associatedtype Code: TErrorCode
-  
+
   /// Error Case, value from internal enum
   var error: Code { get set }
-  
+
   /// Optional additional message
   var message: String? { get set }
-  
+
   /// Default error case for the error type, used for generic init()
   static var defaultCase: Code { get }
-  
+
   init()
 }
 

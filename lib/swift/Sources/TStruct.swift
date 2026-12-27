@@ -31,14 +31,14 @@ public protocol TStruct : TSerializable {
 public extension TStruct {
   static var fieldIds: [String: (id: Int32, type: TType)] { return [:] }
   static var thriftType: TType { return .struct }
-  
+
   func write(to proto: TProtocol) throws {
     try proto.incrementRecursionDepth()
     defer { proto.decrementRecursionDepth() }
 
     // Write struct name first
     try proto.writeStructBegin(name: Self.structName)
-    
+
     try self.forEach { name, value, id in
       // Write to protocol
       try proto.writeFieldValue(value, name: name,
@@ -47,11 +47,11 @@ public extension TStruct {
     try proto.writeFieldStop()
     try proto.writeStructEnd()
   }
-  
+
   /// Provides a block for handling each (available) thrift property using reflection
   /// Caveat: Skips over optional values
-  
-  
+
+
   /// Provides a block for handling each (available) thrift property using reflection
   ///
   /// - parameter block: block for handling property
@@ -76,8 +76,8 @@ public extension TStruct {
       }
     }
   }
-  
-  
+
+
   /// Any can mysteriously be an Optional<Any> at the same time,
   /// this checks and always returns Optional<Any> without double wrapping
   /// we then try to bind value as TSerializable to ignore any extension properties
@@ -89,12 +89,11 @@ public extension TStruct {
   /// - returns: Unwrapped Any as Optional<Any>
   private func unwrap(any: Any, parent: Mirror) -> Any? {
     let mi = Mirror(reflecting: any)
-    
+
     if parent.displayStyle != .enum && mi.displayStyle != .optional { return any }
     if mi.children.count == 0 { return nil }
-    
+
     let (_, some) = mi.children.first!
     return some
   }
 }
-

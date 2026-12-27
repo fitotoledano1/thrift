@@ -52,7 +52,7 @@ public protocol TProtocol {
 
   init(on transport: TTransport)
   // Reading Methods
-  
+
   func readMessageBegin() throws -> (String, TMessageType, Int32)
   func readMessageEnd() throws
   func readStructBegin() throws -> String
@@ -65,7 +65,7 @@ public protocol TProtocol {
   func readSetEnd() throws
   func readListBegin() throws -> (TType, Int32)
   func readListEnd() throws
-  
+
   func read() throws -> String
   func read() throws -> Bool
   func read() throws -> UInt8
@@ -76,9 +76,9 @@ public protocol TProtocol {
   func read() throws -> Double
   func read() throws -> Data
   func read() throws -> UUID
-    
+
   // Writing methods
-  
+
   func writeMessageBegin(name: String, type messageType: TMessageType, sequenceID: Int32) throws
   func writeMessageEnd() throws
   func writeStructBegin(name: String) throws
@@ -117,7 +117,7 @@ public extension TProtocol {
       throw TProtocolError(error: .invalidData, message: "Missing required value for field: \(name)")
     }
   }
-  
+
   @available(*, deprecated, message: "Takes the reply to any call. Generate the code again.")
   func readResultMessageBegin() throws {
     _ = try readReplyHeader()
@@ -155,17 +155,17 @@ public extension TProtocol {
     }
     return header
   }
-  
+
   func readException() throws -> TApplicationError {
     return try TApplicationError.read(from: self)
   }
-  
+
   func writeException(messageName name: String, sequenceID: Int32, ex: TApplicationError) throws {
     try writeMessageBegin(name: name, type: .exception, sequenceID: sequenceID)
     try ex.write(to: self)
     try writeMessageEnd()
   }
-  
+
   var recursionDepth: Int {
     get { return 0 }
     nonmutating set { }

@@ -61,7 +61,7 @@ public class ParametersBase {
   public var zlib = false
 
   public init (arguments: [String]) throws {
-    if arguments.count > 1 { 
+    if arguments.count > 1 {
       for argument in arguments[1...] {
         let equalSignPos = argument.firstIndex(of: "=") ?? argument.endIndex
         let name = String(argument[..<equalSignPos])
@@ -172,11 +172,11 @@ Allowed options:
         host = value!
       case "-n", "--testloops":
         guard value != nil else { throw ParserError.missingParameter(argument: name) }
-        testLoops = Int(value!) 
+        testLoops = Int(value!)
         guard testLoops != nil else { throw ParserError.invalidParameter(argument: name, parameter: value!) }
       case "-t", "--threads":
         guard value != nil else { throw ParserError.missingParameter(argument: name) }
-        threads = Int(value!) 
+        threads = Int(value!)
         guard threads != nil else { throw ParserError.invalidParameter(argument: name, parameter: value!) }
       default:
         try super.processArgument(name: name, value: value)
@@ -218,7 +218,7 @@ Allowed options:
   --protocol=arg (=binary)    protocol: binary, compact, header, json, multi,
                               multic, multij
   --multiplex                 Add TMultiplexedProtocol service name "ThriftTest"
-  --abstract-namespace        Create the domain socket in the Abstract Namespace 
+  --abstract-namespace        Create the domain socket in the Abstract Namespace
                               (no connection with filesystem pathnames)
   --ssl                       Encrypted Transport using SSL
   --zlib                      Wrapped Transport using Zlib
@@ -238,13 +238,13 @@ Allowed options:
       processorEvents = true
     case "-n", "--workers":
       guard value != nil else { throw ParserError.missingParameter(argument: name) }
-      workers = Int(value!) 
+      workers = Int(value!)
       guard workers != nil else { throw ParserError.invalidParameter(argument: name, parameter: value!) }
     default:
       try super.processArgument(name: name, value: value)
     }
   }
-  
+
   open override func fillDefaults() {
     super.fillDefaults()
 
@@ -262,4 +262,3 @@ Allowed options:
     guard serverType == .simple else { throw ParserError.unsupportedOption }
   }
 }
-

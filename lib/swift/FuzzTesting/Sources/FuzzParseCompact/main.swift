@@ -29,4 +29,4 @@ public struct FuzzParseCompact {
     public static func main() {
         runLibFuzzerDriver(testOneInput: testOneInput)
     }
-} 
+}

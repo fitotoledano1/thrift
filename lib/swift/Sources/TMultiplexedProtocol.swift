@@ -32,10 +32,10 @@ extension String {
 public class TMultiplexedProtocol<Protocol: TProtocol>: TWrappedProtocol<Protocol> {
 
   public var serviceName = ""
-  
+
   public convenience init(on transport: TTransport, serviceName: String) {
     self.init(on: transport)
-    self.serviceName = serviceName    
+    self.serviceName = serviceName
   }
 
   override public func writeMessageBegin(name: String,

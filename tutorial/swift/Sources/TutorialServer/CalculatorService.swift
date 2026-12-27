@@ -21,25 +21,25 @@ import Foundation
 import Common
 
 struct CalculatorError: Error {
-    
+
 }
 class CalculatorService: Calculator {
     // TSocketServer serves each client on a thread of its own, so what they share needs a lock.
     private let lock = NSLock()
     private var resultMap = [Int32:SharedStruct]()
-    
+
     // &+, &- and &* wrap around when a result does not fit into an Int32, as + does
     // in most other languages. In Swift, + would be an error then.
-    
+
     func ping() throws {
         print("ping()")
     }
-    
+
     func add(num1: Int32, num2: Int32) throws -> Int32 {
         print("add(\(num1), \(num2))")
         return num1 &+ num2
     }
-    
+
     func calculate(logid: Int32, w: Work) throws -> Int32 {
         print("calculate(\(logid), \(w))")
         let result: Int32 = try {
@@ -57,17 +57,17 @@ class CalculatorService: Calculator {
             return w.num1.dividedReportingOverflow(by: w.num2).partialValue
         }
         }()
-        
+
         let resultEntry = SharedStruct(key: logid, value: "\(result)")
         lock.withLock { resultMap[logid] = resultEntry }
-        
+
         return result
     }
-    
+
     func zip() throws {
         print("zip()")
     }
-    
+
     func getStruct(key: Int32) throws -> SharedStruct {
         print("getStruct(\(key))")
         guard let entry = lock.withLock({ resultMap[key] }) else {

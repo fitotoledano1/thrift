@@ -22,7 +22,7 @@ import Foundation
 public class TMemoryBufferTransport : TTransport, TLendingTransport {
   public private(set) var readBuffer = Data()
   public private(set) var writeBuffer = Data()
-  
+
   public private(set) var position = 0
 
   public var configuration = TConfiguration()
@@ -30,7 +30,7 @@ public class TMemoryBufferTransport : TTransport, TLendingTransport {
   public var bytesRemainingInBuffer: Int {
     return readBuffer.count - position
   }
-  
+
   public func consumeBuffer(size: Int) {
     position += size
   }
@@ -39,26 +39,26 @@ public class TMemoryBufferTransport : TTransport, TLendingTransport {
     writeBuffer = Data()
     position = 0
   }
-  
-  
+
+
   private var flushHandler: ((TMemoryBufferTransport, Data) -> ())?
-  
+
   public init(flushHandler: ((TMemoryBufferTransport, Data) -> ())? = nil) {
     self.flushHandler = flushHandler
   }
-  
+
   public convenience init(readBuffer: Data, flushHandler: ((TMemoryBufferTransport, Data) -> ())? = nil) {
     self.init(flushHandler: flushHandler)
     self.readBuffer = readBuffer
   }
-  
+
   public func reset(readBuffer: Data = Data(), writeBuffer: Data = Data()) {
     self.readBuffer = readBuffer
     self.writeBuffer = writeBuffer
     // Read the new buffer from its start, not from where the old one was left.
     position = 0
   }
-  
+
   public func read(size: Int) throws -> Data {
     let amountToRead = min(bytesRemainingInBuffer, size)
     if amountToRead > 0 {
@@ -70,7 +70,7 @@ public class TMemoryBufferTransport : TTransport, TLendingTransport {
     }
     return Data()
   }
-  
+
   func borrow(size: Int) -> Data {
     return readBuffer.lend(size: size, after: position)
   }
@@ -82,7 +82,7 @@ public class TMemoryBufferTransport : TTransport, TLendingTransport {
   public func write(data: Data) throws {
     writeBuffer.append(data)
   }
-  
+
   public func flush() throws {
     flushHandler?(self, writeBuffer)
   }

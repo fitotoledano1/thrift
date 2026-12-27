@@ -220,11 +220,11 @@ extension String : TSerializable {
 
 extension UUID : TSerializable {
   public static var thriftType: TType { .uuid }
-  
+
   public static func read(from proto: TProtocol) throws -> UUID {
     return try proto.read()
   }
-  
+
   public func write(to proto: TProtocol) throws {
     try proto.write(self)
   }

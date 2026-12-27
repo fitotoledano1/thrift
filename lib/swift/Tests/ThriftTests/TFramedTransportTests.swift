@@ -22,7 +22,7 @@ import Foundation
 @testable import Thrift
 
 /// Testig TFramedTransport
-/// 
+///
 class TFramedTransportTests: XCTestCase {
   var underlyingTransport: TMemoryBufferTransport = TMemoryBufferTransport(flushHandler: {
     $0.reset(readBuffer: $1)

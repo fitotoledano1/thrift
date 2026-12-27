@@ -78,7 +78,7 @@ extension in_addr {
     }
     self.init()
     memcpy(&self, host.h_addr_list.pointee!, Int(host.h_length))
-    
+
   }
 }
 
@@ -187,8 +187,8 @@ public class TSocketTransport : TTransport, TLendingTransport {
     self.socketDescriptor = socketDescriptor
     originalDescriptor = socketDescriptor
   }
-  
-  
+
+
   /// Connects to the first address of `hostname` that accepts the
   /// connection, over IPv6 or IPv4.
   ///
@@ -344,7 +344,7 @@ public class TSocketTransport : TTransport, TLendingTransport {
     }
     self.init(socketDescriptor: socket.fd)
   }
-  
+
   deinit {
     close()
   }
@@ -460,11 +460,11 @@ public class TSocketTransport : TTransport, TLendingTransport {
     }
     return TTransportError(error: error, message: "\(operation) failed: \(reason)")
   }
-  
+
   public func flush() throws {
     // nothing to do
   }
-  
+
   public func close() {
     guard socketDescriptor >= 0 else {
       return

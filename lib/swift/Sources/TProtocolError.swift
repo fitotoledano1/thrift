@@ -146,5 +146,3 @@ func ProtocolTransportTry(error: @autoclosure () -> TProtocolError = TProtocolEr
     throw error
   }
 }
-
-

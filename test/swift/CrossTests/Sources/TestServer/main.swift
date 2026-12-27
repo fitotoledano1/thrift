@@ -21,15 +21,15 @@ import Common
 
 class TestServer {
   var server: Any?
-  
+
   func run() throws {
     let parameters = try TestServerParameters(arguments: CommandLine.arguments)
-    
+
     if parameters.showHelp {
       parameters.printHelp()
       return
     }
-    
+
     let processor = ThriftTestProcessor(service: ThriftTestImpl())
     guard parameters.multiplex else {
       return try serve(processor, parameters)

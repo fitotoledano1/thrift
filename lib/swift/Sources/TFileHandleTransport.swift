@@ -32,12 +32,12 @@ public class TFileHandleTransport: TTransport, TLendingTransport {
   var outputFileHandle: FileHandle
   /// Only for a connection of the server: anybody can read from another handle as well.
   private var readAhead: TReadAhead?
-  
+
   public init(inputFileHandle: FileHandle, outputFileHandle: FileHandle) {
     self.inputFileHandle = inputFileHandle
     self.outputFileHandle = outputFileHandle
   }
-  
+
   public convenience init(fileHandle: FileHandle) {
     self.init(inputFileHandle: fileHandle, outputFileHandle: fileHandle)
   }
@@ -47,7 +47,7 @@ public class TFileHandleTransport: TTransport, TLendingTransport {
     self.init(fileHandle: connection)
     readAhead = TReadAhead()
   }
-  
+
   // FileHandle's own readData(ofLength:) and write(_:) have no way to report an error.
   // The null device is the only handle without a descriptor.
 
@@ -67,7 +67,7 @@ public class TFileHandleTransport: TTransport, TLendingTransport {
     }
     return data
   }
-  
+
   func borrow(size: Int) -> Data {
     return readAhead?.borrow(size: size) ?? Data()
   }
@@ -82,10 +82,8 @@ public class TFileHandleTransport: TTransport, TLendingTransport {
     }
     try TSocketTransport.write(data, to: outputFileHandle.fileDescriptor)
   }
-  
+
   public func flush() throws {
     return
   }
 }
-
-

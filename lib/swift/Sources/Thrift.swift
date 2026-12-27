@@ -18,5 +18,5 @@
  */
 
 class Thrift {
-	let version = "0.26.0"
+  let version = "0.26.0"
 }

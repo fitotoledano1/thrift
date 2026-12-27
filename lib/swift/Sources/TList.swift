@@ -34,7 +34,7 @@ public struct TList<Element : TSerializable & Hashable> : RandomAccessCollection
   public func hash(into hasher: inout Hasher) {
     hasher.combine(storage)
   }
-  
+
   /// Mark: TSerializable
   public static var thriftType : TType { return .list }
 
@@ -52,7 +52,7 @@ public struct TList<Element : TSerializable & Hashable> : RandomAccessCollection
     try proto.readListEnd()
     return list
   }
-  
+
   public func write(to proto: TProtocol) throws {
     try proto.writeListBegin(elementType: Element.thriftType, size: Int32(self.count))
     for element in self.storage {
@@ -62,10 +62,10 @@ public struct TList<Element : TSerializable & Hashable> : RandomAccessCollection
   }
 
   /// Mark: MutableCollection
-  
+
   public typealias SubSequence = Storage.SubSequence
   public typealias Index = Storage.Index
-  
+
   public subscript(position: Storage.Index) -> Element {
     get {
       return storage[position]
@@ -74,7 +74,7 @@ public struct TList<Element : TSerializable & Hashable> : RandomAccessCollection
       storage[position] = newValue
     }
   }
-  
+
   public subscript(range: Range<Index>) -> SubSequence {
     get {
       return storage[range]
@@ -83,22 +83,22 @@ public struct TList<Element : TSerializable & Hashable> : RandomAccessCollection
       storage[range] = newValue
     }
   }
-  
+
   public var startIndex: Index {
     return storage.startIndex
   }
   public var endIndex: Index {
     return storage.endIndex
   }
-  
+
   public func formIndex(after i: inout Index) {
     storage.formIndex(after: &i)
   }
-  
+
   public func formIndex(before i: inout Int) {
     storage.formIndex(before: &i)
   }
-  
+
   public func index(after i: Index) -> Index {
     return storage.index(after: i)
   }
@@ -117,15 +117,15 @@ extension TList : RangeReplaceableCollection {
 }
 
 extension TList : CustomStringConvertible, CustomDebugStringConvertible {
-  
+
   public var description : String {
     return storage.description
   }
-  
+
   public var debugDescription : String {
     return storage.debugDescription
   }
-  
+
 }
 
 public func ==<Element>(lhs: TList<Element>, rhs: TList<Element>) -> Bool {

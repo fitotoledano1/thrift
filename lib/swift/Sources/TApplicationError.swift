@@ -31,14 +31,14 @@ public struct TApplicationError : TError {
     case invalidTransform
     case invalidProtocol
     case unsupportedClientType
-    
-    
+
+
     /// Initialize a TApplicationError with a Thrift error code
     /// Normally this would be achieved with RawRepresentable however
     /// by doing this we can allow for associated properties on enum cases for
     /// case specific context data in a Swifty, type-safe manner.
     ///
-    /// - parameter thriftErrorCode: Integer TApplicationError(exception) error code.  
+    /// - parameter thriftErrorCode: Integer TApplicationError(exception) error code.
     ///                              Default to 0 (.unknown)
     public init(thriftErrorCode: Int) {
       switch thriftErrorCode {
@@ -70,7 +70,7 @@ public struct TApplicationError : TError {
       case .unsupportedClientType:  return 10
       }
     }
-    
+
     public var description: String {
       /// Output "for #methodName" if method is not nil else empty
       let methodUnwrap: (String?) -> String =  { method in
@@ -93,12 +93,12 @@ public struct TApplicationError : TError {
   }
 
   public init() { }
-  
+
   public init(thriftErrorCode code: Int, message: String? = nil) {
     self.error = Code(thriftErrorCode: code)
     self.message = message
   }
-  
+
   public var error: Code = .unknown
   public var message: String? = nil
   public static var defaultCase: Code { return .unknown }
@@ -106,7 +106,7 @@ public struct TApplicationError : TError {
 
 extension TApplicationError : TSerializable {
   public static var thriftType: TType { return .struct }
-  
+
   public static func read(from proto: TProtocol) throws -> TApplicationError {
     try proto.incrementRecursionDepth()
     defer { proto.decrementRecursionDepth() }
@@ -115,7 +115,7 @@ extension TApplicationError : TSerializable {
     _ = try proto.readStructBegin()
     fields: while true {
       let (_, fieldType, fieldID) = try proto.readFieldBegin()
-      
+
       switch (fieldID, fieldType) {
       case (_, .stop):
         break fields
@@ -123,11 +123,11 @@ extension TApplicationError : TSerializable {
         message = try proto.read()
       case (2, .i32):
         errorCode = Int(try proto.read() as Int32)
-      
+
       case let (_, unknownType):
         try proto.skip(type: unknownType)
       }
-      
+
       try proto.readFieldEnd()
     }
     try proto.readStructEnd()
@@ -138,11 +138,11 @@ extension TApplicationError : TSerializable {
     try proto.incrementRecursionDepth()
     defer { proto.decrementRecursionDepth() }
     try proto.writeStructBegin(name: "TApplicationException")
-    
+
     try proto.writeFieldBegin(name: "message", type: .string, fieldID: 1)
     try proto.write(message ?? "")
     try proto.writeFieldEnd()
-    
+
     try proto.writeFieldBegin(name: "type", type: .i32, fieldID: 2)
     let val = Int32(error.thriftErrorCode)
     try proto.write(val)

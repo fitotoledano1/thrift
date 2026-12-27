@@ -20,7 +20,7 @@
 import Foundation
 
 public protocol TTransport {
-  
+
   // Required
   func read(size: Int) throws -> Data
   func write(data: Data) throws
@@ -41,7 +41,7 @@ public extension TTransport {
   func open() throws { }
   func close() throws { }
   var configuration: TConfiguration { return TConfiguration() }
-  
+
   func readAll(size: Int) throws -> Data {
     var buff = Data()
     var have = 0

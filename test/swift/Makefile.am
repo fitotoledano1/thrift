@@ -24,4 +24,3 @@ distdir:
 
 precross:
 	$(MAKE) -C CrossTests precross
-

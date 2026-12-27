@@ -26,7 +26,7 @@ public struct TTransportError: TError {
     case endOfFile
     case negativeSize
     case sizeLimit(limit: Int, got: Int)
-    
+
     public var thriftErrorCode: Int {
       switch self {
       case .unknown:      return 0
@@ -54,7 +54,7 @@ public struct TTransportError: TError {
   public var error: ErrorCode = .unknown
   public var message: String? = nil
   public static var defaultCase: ErrorCode { return .unknown }
-  
+
   public init() { }
 
 }
@@ -67,7 +67,7 @@ public struct THTTPTransportError: TError {
     case invalidResponse
     case invalidStatus(statusCode: Int)
     case authentication
-    
+
     public var description: String {
       switch self {
       case .invalidResponse:                return "Invalid HTTP Response"
@@ -80,7 +80,6 @@ public struct THTTPTransportError: TError {
   public var error: ErrorCode = .invalidResponse
   public var message: String? = nil
   public static var defaultCase: ErrorCode { return .invalidResponse }
-  
+
   public init() { }
 }
-

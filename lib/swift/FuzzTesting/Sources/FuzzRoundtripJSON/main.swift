@@ -25,7 +25,7 @@ public func testOneInput(_ start: UnsafeRawPointer, _ count: Int) -> Int32 {
         count: count,
         protocolType: TJSONProtocol.self
     )
-} 
+}
 
 @main
 public struct FuzzRoundtripJSON {

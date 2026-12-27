@@ -22,7 +22,7 @@ public struct TSSLSocketTransportError: TError {
     case hostanameResolution(hostname: String)
     case socketCreate(port: Int)
     case connect
-  
+
     public var thriftErrorCode: Int {
       switch self {
       case .hostanameResolution:  return -10000
@@ -30,7 +30,7 @@ public struct TSSLSocketTransportError: TError {
       case .connect:              return -10002
       }
     }
-  
+
     public var description: String {
       switch self {
       case .hostanameResolution(let hostname):  return "Failed to resolve hostname: \(hostname)"
@@ -38,11 +38,11 @@ public struct TSSLSocketTransportError: TError {
       case .connect:                            return "Connect error"
       }
     }
-  
+
   }
   public var error: ErrorCode = .connect
   public var message: String?
   public static var defaultCase: ErrorCode { return .connect }
-  
+
   public init() { }
 }
