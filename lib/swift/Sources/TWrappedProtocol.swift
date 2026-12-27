@@ -20,9 +20,8 @@
 import Foundation // For (NS)Data
 
 
-/// Generic protocol, implements TProtocol and wraps a concrete protocol.
-/// Useful for generically subclassing protocols to override specific methods 
-/// (i.e. TMultiplexedProtocol)
+/// Generic protocol, implements TProtocol and wraps a concrete protocol. It is the base of
+/// TMultiplexedProtocol. Only a class in this library can override its functions.
 open class TWrappedProtocol<Protocol: TProtocol> : TProtocol, TKeyReadingProtocol {
   var concreteProtocol: Protocol
   
