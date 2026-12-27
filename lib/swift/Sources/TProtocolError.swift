@@ -127,16 +127,15 @@ public struct TProtocolError : TError {
 ///
 /// - throws: TProtocolError  Default is TProtocolError.ErrorCode.unknown.  Underlying
 ///                           error's description appended to TProtocolError.message
-func ProtocolTransportTry(error: TProtocolError = TProtocolError(),
+func ProtocolTransportTry(error: @autoclosure () -> TProtocolError = TProtocolError(),
                           sourceFile: String = #file,
                           sourceLine: Int = #line,
                           sourceMethod: String = #function,
                           block: () throws -> ()) throws {
-  // Need mutable copy
-  var error = error
   do {
     try block()
   } catch let err as TError {
+    var error = error()
     var message = error.message ?? ""
     message += "\nFile: \(sourceFile)\n"
     message += "Line: \(sourceLine)\n"
