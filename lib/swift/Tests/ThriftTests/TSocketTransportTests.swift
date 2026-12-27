@@ -84,10 +84,14 @@ class TSocketTransportTests: XCTestCase {
     // A read does not wait for more as long as there is something.
     XCTAssertEqual(try transport.read(size: .max), Data(bytes[8...]))
 
+    // More than a socket holds on Apple platforms, so the write only ends while this reads.
     let more = [UInt8](repeating: 7, count: TSocketTransport.maxReadSize + 10)
-    XCTAssertEqual(write(peer, more, more.count), more.count)
-    close(peer)
-    peer = -1
+    let peer = self.peer
+    self.peer = -1
+    DispatchQueue.global().async {
+      XCTAssertEqual(write(peer, more, more.count), more.count)
+      close(peer)
+    }
     XCTAssertEqual(try transport.readAll(size: 3), Data(more[..<3]))
     XCTAssertEqual(try transport.readAll(size: more.count - 3), Data(more[3...]))
     XCTAssertEqual(try transport.read(size: 1), Data())
