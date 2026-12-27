@@ -1877,7 +1877,7 @@ void t_swift_generator::generate_old_swift_struct_result_writer(ostream& out, t_
  */
 void t_swift_generator::generate_swift_struct_printable_extension(ostream& out, t_struct* tstruct) {
 
-  // Allow use of debugDescription so the app can add description via a cateogory/extension
+  // Allow use of debugDescription so the app can add description via a category/extension
 
   const vector<t_field*>& fields = tstruct->get_members();
   vector<t_field*>::const_iterator f_iter;
@@ -4116,7 +4116,7 @@ THRIFT_REGISTER_GENERATOR(
     "    log_unexpected:  Log every time an unexpected field ID or type is encountered.\n"
     "    debug_descriptions:\n"
     "                     Allow use of debugDescription so the app can add description via a "
-    "cateogory/extension\n"
+    "category/extension\n"
     "    async_clients:   Generate clients which invoke asynchronously via block syntax.\n"
     "    namespaced:      Generate source in Module scoped output directories for Swift "
     "Namespacing.\n"

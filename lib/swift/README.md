@@ -187,7 +187,7 @@ func write(_ val: String) throws
 | async_clients | Generate clients which invoke asynchronously via block syntax. The clients are called `<Service>AsyncClient` |
 | no_strict     | Accepted, but has no effect so far |
 | namespaced     | Generate a directory for every `namespace swift`, to be compiled as a module of its own that imports the ones of the included files. A file without a namespace gets a directory with its own name. The module is called like the directory, with `_` for characters that Swift does not allow in an identifier. Needed when two files declare the same name. |
-| debug_descriptions | Allow use of debugDescription so the app can add description via a cateogory/extension      |
+| debug_descriptions | Allow use of debugDescription so the app can add description via a category/extension       |
 | log_unexpected | Accepted, but has no effect so far |
 | safe_enums     | Generate enum types with an `unknown` case (`unknownValue` if the IDL has a value of that name) to handle unspecified values rather than throw a serialization error  |
 

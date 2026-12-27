@@ -20,9 +20,11 @@
 /// The limits that a transport carries for the protocols on top of it, as in the other languages
 /// (see doc/specs/thrift-tconfiguration.md).
 public struct TConfiguration {
+  /// 100 MB, as in the other languages
   public static let defaultMaxMessageSize = 100 * 1024 * 1024
   /// This value is used consistently across all Thrift libraries.
   public static let defaultMaxFrameSize = 16384000
+  /// As in the other languages
   public static let defaultRecursionDepth = 64
 
   /// The most bytes that a message may have when it is read.
@@ -40,6 +42,7 @@ public struct TConfiguration {
   /// so set one if a peer may send lists of structs.
   public var maxContainerSize: Int?
 
+  /// Every limit that is left out has its default value.
   public init(maxMessageSize: Int = TConfiguration.defaultMaxMessageSize,
               maxFrameSize: Int = TConfiguration.defaultMaxFrameSize,
               recursionLimit: Int = TConfiguration.defaultRecursionDepth,
