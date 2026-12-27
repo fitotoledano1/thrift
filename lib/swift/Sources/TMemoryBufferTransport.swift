@@ -19,7 +19,7 @@
 
 import Foundation
 
-public class TMemoryBufferTransport : TTransport {
+public class TMemoryBufferTransport : TTransport, TLendingTransport {
   public private(set) var readBuffer = Data()
   public private(set) var writeBuffer = Data()
   
@@ -71,6 +71,15 @@ public class TMemoryBufferTransport : TTransport {
     return Data()
   }
   
+  func borrow(size: Int) -> Data {
+    // The buffer may be a slice of a larger one, as above.
+    return readBuffer.dropFirst(position).prefix(size)
+  }
+
+  func consume(size: Int) {
+    consumeBuffer(size: size)
+  }
+
   public func write(data: Data) throws {
     writeBuffer.append(data)
   }

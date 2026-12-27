@@ -153,14 +153,16 @@ extension TCFSocketTransport: StreamDelegate { }
 
 
 /// TSocketTransport, posix sockets over IPv4 or IPv6, or Unix domain sockets
-public class TSocketTransport : TTransport {
+public class TSocketTransport : TTransport, TLendingTransport {
   /// The most bytes that a read asks the system for at once. A caller that needs
   /// more reads on, so the size that a peer declares for a value takes no memory
   /// before the data arrives.
   static let maxReadSize = 16384
 
-  /// The socket, or -1 once the transport is closed.
+  /// The socket, or -1 once the transport is closed. Leave reading from it to the transport, which
+  /// can have more of the data already than it was asked for.
   public var socketDescriptor: Int32
+  private var readAhead = TReadAhead()
 
   /// The socket that the transport was created with, also once it is closed.
   let originalDescriptor: Int32
@@ -385,7 +387,7 @@ public class TSocketTransport : TTransport {
       throw TTransportError(error: .negativeSize, message: "Cannot read \(size) bytes")
     }
     do {
-      return try TSocketTransport.read(from: socketDescriptor, size: size)
+      return try readAhead.read(from: socketDescriptor, size: size)
     } catch {
       // Without a timeout, this is a non-blocking socket that has no data yet.
       if timeout == 0, case .timedOut? = (error as? TTransportError)?.error {
@@ -394,6 +396,15 @@ public class TSocketTransport : TTransport {
       close()
       throw error
     }
+  }
+
+  func borrow(size: Int) -> Data {
+    // close() leaves readAhead as it is, since another thread can be waiting in read(size:).
+    return socketDescriptor >= 0 ? readAhead.borrow(size: size) : Data()
+  }
+
+  func consume(size: Int) {
+    readAhead.consume(size: size)
   }
 
   public func write(data: Data) throws {

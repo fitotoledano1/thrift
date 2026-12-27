@@ -27,6 +27,12 @@ import Foundation
 import XCTest
 @testable import Thrift
 
+/// Whether there is something to read from the socket `descriptor` without waiting.
+func hasData(_ descriptor: Int32) -> Bool {
+  var byte: UInt8 = 0
+  return recv(descriptor, &byte, 1, Int32(MSG_PEEK) | Int32(MSG_DONTWAIT)) > 0
+}
+
 /// Tests TSocketTransport against the other end of a socket pair.
 class TSocketTransportTests: XCTestCase {
   var transport: TSocketTransport!
@@ -64,6 +70,27 @@ class TSocketTransportTests: XCTestCase {
 
     XCTAssertEqual(try transport.readAll(size: 4), Data("abcd".utf8))
     XCTAssertEqual(try transport.read(size: 16), Data("efgh".utf8))
+  }
+
+  /// Protocols read most values on their own. A system call for each of them takes longer than
+  /// everything else.
+  func testTakesWhatHasArrivedWithTheFirstRead() throws {
+    let bytes = Array("several small values".utf8)
+    XCTAssertEqual(write(peer, bytes, bytes.count), bytes.count)
+    XCTAssertEqual(try transport.read(size: 1), Data(bytes[..<1]))
+    XCTAssertFalse(hasData(transport.socketDescriptor), "left the rest for more system calls")
+    XCTAssertEqual(try transport.read(size: 0), Data())
+    XCTAssertEqual(try transport.readAll(size: 7), Data(bytes[1..<8]))
+    // A read does not wait for more as long as there is something.
+    XCTAssertEqual(try transport.read(size: .max), Data(bytes[8...]))
+
+    let more = [UInt8](repeating: 7, count: TSocketTransport.maxReadSize + 10)
+    XCTAssertEqual(write(peer, more, more.count), more.count)
+    close(peer)
+    peer = -1
+    XCTAssertEqual(try transport.readAll(size: 3), Data(more[..<3]))
+    XCTAssertEqual(try transport.readAll(size: more.count - 3), Data(more[3...]))
+    XCTAssertEqual(try transport.read(size: 1), Data())
   }
 
   func testReadAllThrowsAtEndOfFile() {

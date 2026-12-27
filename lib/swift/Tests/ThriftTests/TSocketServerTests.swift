@@ -421,6 +421,21 @@ class TSocketServerTests: XCTestCase {
     }
   }
 
+  func testTakesWhatHasArrivedWithTheFirstRead() throws {
+    let (server, _) = try startServer()
+    let (listener, port) = try listenOnLoopback(AF_INET)
+    let peer = connectToLoopback(port: port)
+    let client = accept(listener, nil, nil)
+    defer { [listener, peer, client].forEach { close($0) } }
+    let bytes = Array("several small values".utf8)
+    XCTAssertEqual(write(peer, bytes, bytes.count), bytes.count)
+
+    let transport = server.createTransport(fileHandle: FileHandle(fileDescriptor: client))
+    XCTAssertEqual(try transport.readAll(size: 1), Data(bytes[..<1]))
+    XCTAssertFalse(hasData(client), "left the rest for more system calls")
+    XCTAssertEqual(try transport.readAll(size: bytes.count - 1), Data(bytes[1...]))
+  }
+
   func testAnswersAreSentWithoutDelay() throws {
     let server = try SocketServer(port: 0, inProtocol: TBinaryProtocol.self,
                                   outProtocol: TBinaryProtocol.self,

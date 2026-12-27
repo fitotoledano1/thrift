@@ -19,7 +19,7 @@
 
 import Foundation
 
-public class TFramedTransport: TTransport {
+public class TFramedTransport: TTransport, TLendingTransport {
   public static let headerSize    = 4
   public static let initFrameSize = 1024
 
@@ -76,6 +76,16 @@ public class TFramedTransport: TTransport {
     let data = try transport.readAll(size: min(size, remainingBytes))
     remainingBytes -= data.count
     return data
+  }
+
+  func borrow(size: Int) -> Data {
+    let lender = transport as? TLendingTransport
+    return lender?.borrow(size: min(size, max(0, remainingBytes))) ?? Data()
+  }
+
+  func consume(size: Int) {
+    (transport as? TLendingTransport)?.consume(size: size)
+    remainingBytes -= size
   }
 
   public func flush() throws {

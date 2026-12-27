@@ -21,6 +21,36 @@ import XCTest
 import Foundation
 @testable import Thrift
 
+/// Counts how often a protocol turns to its transport.
+private class CountingTransport: TMemoryBufferTransport {
+    var calls = 0
+
+    override func read(size: Int) throws -> Data {
+        calls += 1
+        return try super.read(size: size)
+    }
+
+    override func write(data: Data) throws {
+        calls += 1
+        try super.write(data: data)
+    }
+}
+
+/// Gives no more than it is asked for, like the transports of other programs.
+private class PlainTransport: TTransport {
+    private let memory: TMemoryBufferTransport
+    var configuration: TConfiguration
+
+    init(_ memory: TMemoryBufferTransport) {
+        self.memory = memory
+        configuration = memory.configuration
+    }
+
+    func read(size: Int) throws -> Data { return try memory.read(size: size) }
+    func write(data: Data) throws { try memory.write(data: data) }
+    func flush() throws { }
+}
+
 class TJSONProtocolTests: XCTestCase {
     var transport: TMemoryBufferTransport = TMemoryBufferTransport(flushHandler: {
         $0.reset(readBuffer: $1)
@@ -326,6 +356,47 @@ class TJSONProtocolTests: XCTestCase {
         let start = Date()
         XCTAssertEqual(try proto.read() as Data, bytes)
         XCTAssertLessThan(Date().timeIntervalSince(start), 30)
+    }
+
+    func testLongValuesTakeFewCalls() throws {
+        let text = String(repeating: "Größe: \"5\"\n", count: 1000)
+        let data = Data((0..<10_000).map { UInt8(truncatingIfNeeded: $0) })
+        let written = CountingTransport()
+        try TJSONProtocol(on: written).write(text)
+        try TJSONProtocol(on: written).write(data)
+        XCTAssertLessThan(written.calls, 10)
+
+        let read = CountingTransport(readBuffer: written.writeBuffer)
+        XCTAssertEqual(try TJSONProtocol(on: read).read(), text)
+        // The escapes are read one by one.
+        XCTAssertLessThan(read.calls, 3 * 2 * 1000 + 10)
+        read.calls = 0
+        XCTAssertEqual(try TJSONProtocol(on: read).read(), data)
+        XCTAssertLessThan(read.calls, 10)
+    }
+
+    /// A transport can lend what it has in memory, but it does not have to. That makes no difference
+    /// for the value, for an error, or for where the next value begins.
+    func testStringsAreTheSameWithEveryTransport() {
+        let strings = [
+            "", "a", "abc", "Größe 世界 😀", "\\n", "a\\n", "\\na", "a\\\"b\\\\c\\/d", "\\u0041", "a\\u00e9b",
+            "\\ud83d\\ude00", "x\\ud83d\\ude00y", "\\ud83d", "\\ud83dx", "\\ud83d\\n", "\\ud83d\\u0041", "\\ude00",
+            "\\x", "\\u12g4", "\\u12", "\\", "tab\there", String(repeating: "long ", count: 50),
+        ]
+        for string in strings {
+            for (json, limit) in [("\"\(string)\"", 1000), ("\"\(string)\",1", 1000), ("\"\(string)", 1000),
+                                  (string, 1000), ("\"\(string)\"", string.utf8.count + 1), ("\"\(string)\"", 1)] {
+                func result(_ wrap: (TMemoryBufferTransport) -> TTransport) -> String {
+                    let memory = TMemoryBufferTransport(readBuffer: Data("[".utf8) + Data(json.utf8))
+                    _ = try? memory.read(size: 1)
+                    memory.configuration.maxMessageSize = limit
+                    let proto = TJSONProtocol(on: wrap(memory))
+                    let value = Result { try proto.readJsonString(skipContext: false) }
+                    return "\(value), \(memory.bytesRemainingInBuffer) bytes left"
+                }
+                XCTAssertEqual(result { $0 }, result { PlainTransport($0) }, "\(json), at most \(limit)")
+            }
+        }
     }
 
     func testBase64WithAndWithoutPadding() throws {

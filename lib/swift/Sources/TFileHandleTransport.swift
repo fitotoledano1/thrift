@@ -24,12 +24,14 @@ import Foundation
 /// Once nobody reads from a pipe any more, a write to it raises SIGPIPE, which ends the program by
 /// default. With `signal(SIGPIPE, SIG_IGN)`, the write throws an error instead. A write to a socket
 /// always does.
-public class TFileHandleTransport: TTransport {
+public class TFileHandleTransport: TTransport, TLendingTransport {
   /// The limits for what the protocols read from this transport.
   public var configuration = TConfiguration()
 
   var inputFileHandle: FileHandle
   var outputFileHandle: FileHandle
+  /// Only for a connection of the server: anybody can read from another handle as well.
+  private var readAhead: TReadAhead?
   
   public init(inputFileHandle: FileHandle, outputFileHandle: FileHandle) {
     self.inputFileHandle = inputFileHandle
@@ -38,6 +40,12 @@ public class TFileHandleTransport: TTransport {
   
   public convenience init(fileHandle: FileHandle) {
     self.init(inputFileHandle: fileHandle, outputFileHandle: fileHandle)
+  }
+
+  /// For a socket that only this transport reads from
+  convenience init(connection: FileHandle) {
+    self.init(fileHandle: connection)
+    readAhead = TReadAhead()
   }
   
   // FileHandle's own readData(ofLength:) and write(_:) have no way to report an error.
@@ -49,8 +57,9 @@ public class TFileHandleTransport: TTransport {
       return data
     }
     while data.count < size {
-      let read = try TSocketTransport.read(from: inputFileHandle.fileDescriptor,
-                                           size: size - data.count)
+      let (descriptor, missing) = (inputFileHandle.fileDescriptor, size - data.count)
+      let read = try readAhead?.read(from: descriptor, size: missing)
+        ?? TSocketTransport.read(from: descriptor, size: missing)
       data.append(read)
       if read.count == 0 {
         break
@@ -59,6 +68,14 @@ public class TFileHandleTransport: TTransport {
     return data
   }
   
+  func borrow(size: Int) -> Data {
+    return readAhead?.borrow(size: size) ?? Data()
+  }
+
+  func consume(size: Int) {
+    readAhead?.consume(size: size)
+  }
+
   public func write(data: Data) throws {
     if outputFileHandle === FileHandle.nullDevice {
       return

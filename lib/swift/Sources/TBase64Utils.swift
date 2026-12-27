@@ -20,7 +20,6 @@
 import Foundation
 
 public class TBase64Utils {
-    private static let EncodeTable: String = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
     private static let NA: UInt8 = UInt8(255)
 
     private static let DecodeTable: [UInt8] = [
@@ -41,37 +40,6 @@ public class TBase64Utils {
         NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA,
         NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA, NA,
     ]
-
-    static func encode(src: [UInt8], srcOff: Int, len: Int, dst: inout [UInt8], dstOff: Int) {
-        if (src.count == 0) {
-            return
-        }
-        var index: UInt8 = 0
-
-        index = src[srcOff] >> 2 & 0x3F
-        dst[dstOff] = EncodeTable[Int(index)].asciiValue!
-
-        if (len == 3) {
-            index = ((src[srcOff] << 4) & 0x30) | ((src[srcOff + 1] >> 4) & 0x0F)
-            dst[dstOff + 1] = EncodeTable[Int(index)].asciiValue!
-
-            index = ((src[srcOff + 1] << 2) & 0x3C) | ((src[srcOff + 2] >> 6) & 0x03)
-            dst[dstOff + 2] = EncodeTable[Int(index)].asciiValue!
-
-            index = (src[srcOff + 2]  & 0x3F)
-            dst[dstOff + 3] = EncodeTable[Int(index)].asciiValue!
-        } else if (len == 2) {
-            index = ((src[srcOff] << 4) & 0x30) | ((src[srcOff + 1] >> 4) & 0x0F)
-            dst[dstOff + 1] = EncodeTable[Int(index)].asciiValue!
-
-            index = ((src[srcOff + 1] << 2) & 0x3C)
-            dst[dstOff + 2] = EncodeTable[Int(index)].asciiValue!
-        } else {
-            // len == 1
-            index = ((src[srcOff] << 4) & 0x30)
-            dst[dstOff + 1] = EncodeTable[Int(index)].asciiValue!
-        }
-    }
 
     static func decode(src: [UInt8], srcOff: Int, len: Int, dst: inout [UInt8], dstOff: Int) {
         if (src.count == 0) {

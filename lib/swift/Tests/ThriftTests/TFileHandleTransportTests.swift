@@ -121,5 +121,9 @@ class TFileHandleTransportTests: XCTestCase {
     try TFileHandleTransport(fileHandle: file).write(data: Data([4, 5, 6]))
     file.seek(toFileOffset: 0)
     XCTAssertEqual(try TFileHandleTransport(fileHandle: file).read(size: 10), Data([4, 5, 6]))
+    file.seek(toFileOffset: 0)
+    // Others can read from the same handle, so a transport takes no more than it was asked for.
+    XCTAssertEqual(try TFileHandleTransport(fileHandle: file).read(size: 1), Data([4]))
+    XCTAssertEqual(try TFileHandleTransport(fileHandle: file).read(size: 10), Data([5, 6]))
   }
 }
