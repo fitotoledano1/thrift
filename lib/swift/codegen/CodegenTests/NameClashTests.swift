@@ -39,7 +39,7 @@ private final class ArgumentsHandler: Arguments {
     throw Gen_codegen_NameClashTest.Error(message: string.text)
   }
 
-  func notify(completion: Gen_codegen_NameClashTest.Bool) throws {}
+  func notify(completion: Gen_codegen_NameClashTest.Bool, hashValue: Swift.String) throws {}
 }
 
 final class NameClashTests: XCTestCase {
@@ -62,11 +62,13 @@ final class NameClashTests: XCTestCase {
 
   func testMembers() throws {
     let members = Members(description: "d", hash: 2, hasher: 3, String: 4, desc: 5, lhs: 6,
-                          proto: 7, read: 8, thriftType: 9)
+                          proto: 7, read: 8, thriftType: 9, hashValue: "h")
     XCTAssertEqual(try roundTrip(members), members)
+    // Every Hashable has a hashValue of its own.
+    XCTAssertEqual(members.hashValue_, "h")
     XCTAssertEqual("\(members)".prefix(24), "Members(description=d, h")
     XCTAssertNotEqual(members, Members(description: "d", hash: 2, hasher: 9, String: 4, desc: 5,
-                                       lhs: 6, proto: 7, read: 8, thriftType: 9))
+                                       lhs: 6, proto: 7, read: 8, thriftType: 9, hashValue: "h"))
     let union = MemberUnion.description(val: "x")
     XCTAssertEqual(try roundTrip(union), union)
     XCTAssertEqual("\(union)", "MemberUnion.description(val: x)")

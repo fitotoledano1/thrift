@@ -31,6 +31,9 @@ private final class Handler: Codegen_Shop.Timeline {
     return Order(place: place, announcement: Tweet(text: "new", place: place),
                  account: Account(number: 1))
   }
+  func factory(protocol: Codegen_Shop.`Protocol`) throws -> Factory {
+    return Factory(town: `protocol` == .tcp ? "Tcp" : "Http")
+  }
 }
 
 /// IDL files that are one Swift module together, or that need the names of others.
@@ -48,5 +51,6 @@ final class NamespaceTests: XCTestCase {
     XCTAssertEqual(try parent.count(), 3)
     let place = Location(x: 1, y: 2)
     XCTAssertEqual(try client.newest(place: place).announcement, Tweet(text: "new", place: place))
+    XCTAssertEqual(try client.factory(protocol: .tcp).town, "Tcp")
   }
 }

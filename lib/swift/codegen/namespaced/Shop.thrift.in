@@ -33,7 +33,18 @@ struct Order {
   5: user.Account account
 }
 
+/** An asynchronous client has generic parameters with these names. */
+enum Protocol {
+  HTTP = 1,
+  TCP = 2
+}
+
+struct Factory {
+  1: string town
+}
+
 /** Its parent has the same name in another module. */
 service Timeline extends Feed.Timeline {
-  Order newest(1: Tweet.Location place)
+  Order newest(1: Tweet.Location place),
+  Factory factory(1: Protocol protocol)
 }

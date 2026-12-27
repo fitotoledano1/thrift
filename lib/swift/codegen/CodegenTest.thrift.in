@@ -127,6 +127,10 @@ const map<string, string> STRINGS = {"\\(1)": "\"\\"}
 const binary BINARY_TEXT = "a\\(1)\"\n"
 const binary BINARY_BYTES = "ü"
 const binary BINARY_EMPTY = ""
+/** With a capital letter, these would hide types that the generated code uses. */
+const string data = "text"
+const i32 int32 = 5
+const i32 Double = 6
 const map<binary, list<binary>> BINARIES = {"k": ["v", ""]}
 
 struct DefaultValues {

@@ -73,7 +73,8 @@ struct Members {
   7: i32 lhs,
   8: i32 proto,
   9: i32 read,
-  10: i32 thriftType
+  10: i32 thriftType,
+  11: string hashValue
 }
 
 struct Descriptions {
@@ -120,5 +121,5 @@ service Arguments {
            11: i32 error, 12: i32 _outProtocol,
            13: i32 sequenceID) throws (1: Error result, 2: Result error),
   Void nothing(1: Data data, 2: String string) throws (1: Error outProtocol),
-  oneway void notify(1: Bool completion)
+  oneway void notify(1: Bool completion, 2: string hashValue)
 }
