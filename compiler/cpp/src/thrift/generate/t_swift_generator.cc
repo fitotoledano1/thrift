@@ -155,6 +155,7 @@ public:
                                               bool is_private);
   void generate_swift_struct_reader(ostream& out, t_struct* tstruct, bool is_private);
   void generate_swift_struct_writer(ostream& out, t_struct* tstruct, bool is_private);
+  void generate_swift_struct_default(ostream& out, t_struct* tstruct);
 
 
   void generate_swift_struct_printable_extension(ostream& out, t_struct* tstruct);
@@ -397,8 +398,7 @@ private:
     }
     try {
       std::ostringstream value;
-      std::set<t_struct*> in_progress;
-      render_default_value(value, tfield->get_type(), in_progress);
+      render_default_value(value, tfield->get_type());
       return value.str();
     } catch (const string&) {
       return "";
@@ -425,7 +425,8 @@ private:
 
   bool union_is_recursive(t_struct* tunion);
   bool union_reaches(t_type* ttype, t_struct* target, std::set<t_struct*>& visited);
-  void render_default_value(ostream& out, t_type* type, std::set<t_struct*>& in_progress);
+  void render_default_value(ostream& out, t_type* type);
+  bool has_default_value(t_struct* tstruct);
 
   /**
    * The name of a type for a value of it, or "" if Swift has to find the type from
@@ -473,6 +474,8 @@ private:
 
   /** Fields with default requiredness that are optional in Swift, see find_recursive_fields(). */
   std::set<t_field*> recursive_fields_;
+  /** What has_default_value() has found out. */
+  std::map<t_struct*, bool> default_values_;
 
   /**
    * File streams
@@ -1295,6 +1298,9 @@ void t_swift_generator::generate_swift_struct_thrift_extension(ostream& out,
       generate_swift_struct_reader(out, tstruct, is_private);
     }
     generate_swift_struct_writer(out, tstruct, is_private);
+    if (!is_private && has_default_value(tstruct)) {
+      generate_swift_struct_default(out, tstruct);
+    }
   } else {
     /** Legacy Swift2/Cocoa */
 
@@ -1411,6 +1417,30 @@ void t_swift_generator::generate_swift_union_reader(ostream& out, t_struct* tstr
   indent(out) << "try proto.readStructEnd()" << '\n';
 
   indent(out) << "return ret" << '\n';
+  block_close(out);
+  out << '\n';
+}
+
+/**
+ * Generates the default value of a struct, for the fields with this type. Each of
+ * them could write it out, but then so would the ones of the structs around it.
+ */
+void t_swift_generator::generate_swift_struct_default(ostream& out, t_struct* tstruct) {
+  indent(out) << "/// The value of a field with this type that has none in the data" << '\n';
+  indent(out) << "public static var thriftDefault: " << type_name(tstruct);
+  block_open(out);
+  indent(out) << "return .init(";
+  bool first = true;
+  for (t_field* tfield : tstruct->get_members()) {
+    // A default value from the IDL is a default argument of the initializer.
+    if (field_is_optional(tfield) || !idl_default_value(tfield, nullptr).empty()) {
+      continue;
+    }
+    out << (first ? "" : ", ") << argument_label(tfield) << ": ";
+    first = false;
+    render_default_value(out, tfield->get_type());
+  }
+  out << ")" << '\n';
   block_close(out);
   out << '\n';
 }
@@ -3238,9 +3268,7 @@ void t_swift_generator::render_const_value(ostream& out,
       } else {
         // A field with default requiredness that the constant leaves out holds
         // the default value of its type, as in the other languages.
-        std::set<t_struct*> in_progress;
-        in_progress.insert((t_struct*)type);
-        render_default_value(out, tfield->get_type(), in_progress);
+        render_default_value(out, tfield->get_type());
       }
     }
     out << ")";
@@ -3430,12 +3458,32 @@ bool t_swift_generator::union_reaches(t_type* ttype,
 }
 
 /**
+ * Whether a struct has a default value: not if it needs one of a union, or one
+ * of itself.
+ */
+bool t_swift_generator::has_default_value(t_struct* tstruct) {
+  if (tstruct->is_union()) {
+    return false;
+  }
+  if (default_values_.count(tstruct) != 0) {
+    return default_values_[tstruct];
+  }
+  default_values_[tstruct] = false; // for the fields, while this is not known
+  for (t_field* tfield : tstruct->get_members()) {
+    t_type* type = get_true_type(tfield->get_type());
+    if ((type->is_struct() || type->is_xception()) && !field_is_optional(tfield)
+        && idl_default_value(tfield, nullptr).empty() && !has_default_value((t_struct*)type)) {
+      return false;
+    }
+  }
+  return default_values_[tstruct] = true;
+}
+
+/**
  * Renders the default value of a type: what a field with default requiredness
  * holds when a constant leaves it out.
  */
-void t_swift_generator::render_default_value(ostream& out,
-                                             t_type* ttype,
-                                             std::set<t_struct*>& in_progress) {
+void t_swift_generator::render_default_value(ostream& out, t_type* ttype) {
   // Uses always have a contextual type (an initializer argument, or the right
   // side of ?? in a reader), so the value names no type: inside a struct's
   // extension a member may shadow a type of the same name.
@@ -3484,28 +3532,11 @@ void t_swift_generator::render_default_value(ostream& out,
       throw "constant error: union " + tstruct->get_name()
           + " has no default value; give the field a value";
     }
-    if (!in_progress.insert(tstruct).second) {
+    if (!has_default_value(tstruct)) {
       throw "constant error: " + tstruct->get_name()
-          + " needs a value for itself; give the field a value";
+          + " has no default value; give the field a value";
     }
-    out << ".init(";
-    bool first = true;
-    const vector<t_field*>& fields = tstruct->get_members();
-    for (vector<t_field*>::const_iterator f_iter = fields.begin(); f_iter != fields.end();
-         ++f_iter) {
-      // A default value from the IDL is a default argument of the initializer.
-      if (field_is_optional(*f_iter) || !idl_default_value(*f_iter, nullptr).empty()) {
-        continue;
-      }
-      if (!first) {
-        out << ", ";
-      }
-      first = false;
-      out << argument_label(*f_iter) << ": ";
-      render_default_value(out, (*f_iter)->get_type(), in_progress);
-    }
-    out << ")";
-    in_progress.erase(tstruct);
+    out << ".thriftDefault";
   } else {
     throw "compiler error: no default value for type " + type->get_name();
   }
