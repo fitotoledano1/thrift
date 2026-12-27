@@ -658,13 +658,13 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
       unknown_case = "unknownValue"; // no other name has a capital letter
     }
   }
+  // An enum without values has it too: no code could use a Swift enum without cases.
+  bool has_unknown_case = safe_enums_ || constants.empty();
 
   for (c_iter = constants.begin(); c_iter != constants.end(); ++c_iter) {
     f_decl_ << indent() << "case " << enum_case_name(tenum, *c_iter) << '\n';
   }
 
-  // An enum without values has it too: no code could use a Swift enum without cases.
-  bool has_unknown_case = safe_enums_ || constants.empty();
   // unknown associated value case for safety and similar behavior to other languages
   if (has_unknown_case) {
     f_decl_ << indent() << "case " << unknown_case << "(" << library_name("Int32") << ")" << '\n';
@@ -745,6 +745,9 @@ void t_swift_generator::generate_enum(t_enum* tenum) {
  * @param tenum The enumeration
  */
 void t_swift_generator::generate_old_enum(t_enum* tenum) {
+  if (tenum->get_constants().empty()) {
+    throw "swift:cocoa has no enum without values: " + tenum->get_name();
+  }
   f_decl_ << indent() << "public enum " << tenum->get_name() << " : Int32";
   block_open(f_decl_);
 
