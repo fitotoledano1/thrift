@@ -137,13 +137,15 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
         json.reserveCapacity(bytes.count + 2)
         for byte in bytes {
             // 1 for a character that stands for itself, 0 for one without a short escape
-            let escape = Int(byte) < table.count ? table[Int(byte)] : byte == backslash ? backslash : 1
+            let isInTable = Int(byte) < table.count
+            let escape = isInTable ? table[Int(byte)] : byte == backslash ? backslash : 1
             if (escape == 1) {
                 json.append(byte)
             } else if (escape > 1) {
                 json += [backslash, escape]
             } else {
-                json += TJSONProtocolConstants.EscSequences + [(byte >> 4).toHexChar(), byte.toHexChar()]
+                json += TJSONProtocolConstants.EscSequences
+                json += [(byte >> 4).toHexChar(), byte.toHexChar()]
             }
         }
         json += TJSONProtocolConstants.Quote
@@ -151,7 +153,8 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
     }
 
     /**
-     Write out number as a JSON value. If the context dictates so, it will be wrapped in quotes to output as a JSON string.
+     Write out number as a JSON value. If the context dictates so, it will be wrapped in quotes to
+     output as a JSON string.
      */
     func writeJsonInteger(num: Int64) throws {
         try context.writeConditionalDelimiter()
@@ -399,7 +402,8 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
 
         // Double turns a number that is out of its range into an infinity.
         guard let dub = Double(str), dub.isFinite else {
-            throw TProtocolError(error: .invalidData, message: "Numeric data conversion to double failed")
+            throw TProtocolError(error: .invalidData,
+                                 message: "Numeric data conversion to double failed")
         }
         return dub
     }

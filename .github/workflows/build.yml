@@ -1983,8 +1983,9 @@ jobs:
         # kotlin cross test are failing -> see THRIFT-5879
         server_lang: ['java', 'go', 'rs', 'cpp', 'py', 'rb', 'rb.thin', 'rb.puma', 'rb.falcon', 'php', 'nodejs', 'nodets', 'netstd', 'swift']
         # we always use comma join as many client langs as possible, to reduce the number of jobs
-        # netstd and swift join the smaller java,kotlin group; a group of its own would add a job per server,
-        # and test.py exits 1 for rb.thin/rb.puma/rb.falcon, which share no transport with netstd
+        # netstd and swift join the smaller java,kotlin group; a group of its own would add a job
+        # per server, and test.py exits 1 for rb.thin/rb.puma/rb.falcon, which share no transport
+        # with netstd
         client_lang: ['java,kotlin,netstd,swift', 'go,rs,cpp,py,php,nodejs,nodets,rb']
       fail-fast: false
     env:

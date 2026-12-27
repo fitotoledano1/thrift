@@ -45,7 +45,8 @@ final class NamespaceTests: XCTestCase {
   }
 
   func testClientOfAServiceWithTheNameOfItsParent() throws {
-    let transport = ProcessorTransport(processor: Codegen_Shop.TimelineProcessor(service: Handler()))
+    let processor = Codegen_Shop.TimelineProcessor(service: Handler())
+    let transport = ProcessorTransport(processor: processor)
     let client = Codegen_Shop.TimelineClient(inoutProtocol: TBinaryProtocol(on: transport))
     let parent: Feed.TimelineClient = client
     XCTAssertEqual(try parent.count(), 3)

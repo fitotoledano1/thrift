@@ -124,7 +124,8 @@ processor, and answer with what this returns:
 func respond(to body: Data) throws -> Data {
     let request = TMemoryBufferTransport(readBuffer: body)
     let response = TMemoryBufferTransport()
-    try processor.process(on: TBinaryProtocol(on: request), outProtocol: TBinaryProtocol(on: response))
+    try processor.process(on: TBinaryProtocol(on: request),
+                          outProtocol: TBinaryProtocol(on: response))
     return response.writeBuffer
 }
 ```
@@ -163,10 +164,16 @@ thousands of long `binary` elements that start the same takes long to read there
 with such keys. `maxContainerSize` helps against that.
 
 ## Library Notes
-- Eliminated Protocol Factories, They were only used in async clients and server implementations, where Generics provide a better alternative.
-- Swifty Errors, All `TError` types have a nested Enum with their codes, called `ErrorCode` or `Code`, as well as some extra flavor where needed.
-- Value typed everything.  `TTransport` operates on value typed `Data` rather than reference typed `NSData` or `UnsafeBufferPointer`s
-- Swift 3 Named protocols.  Swift 3 naming conventions suggest the elimination of redundant words that can be inferred from variable/function signatures.  This renaming is applied throughout the Swift 3 library converting most naming conventions used in the Swift2/Cocoa library to Swift 3-esque naming conventions. eg.
+- Eliminated Protocol Factories, They were only used in async clients and server implementations,
+  where Generics provide a better alternative.
+- Swifty Errors, All `TError` types have a nested Enum with their codes, called `ErrorCode` or
+  `Code`, as well as some extra flavor where needed.
+- Value typed everything.  `TTransport` operates on value typed `Data` rather than reference typed
+  `NSData` or `UnsafeBufferPointer`s
+- Swift 3 Named protocols.  Swift 3 naming conventions suggest the elimination of redundant words
+  that can be inferred from variable/function signatures.  This renaming is applied throughout the
+  Swift 3 library converting most naming conventions used in the Swift2/Cocoa library to Swift
+  3-esque naming conventions. eg.
 ```swift
 func readString() throws -> String
 func writeString(_ val: String) throws
@@ -177,7 +184,10 @@ func read() throws -> String
 func write(_ val: String) throws
 ```
 
-- Eliminated `THTTPTransport` that uses `NSURLConnection` due to it being deprecated and not available at all in Swift 3 for Linux.  `THTTPSessionTransport` from the Swift2/Cocoa library that uses `NSURLSession` leverages `URLSession`, providing both synchronous (with semaphores) and asynchronous behavior.
+- Eliminated `THTTPTransport` that uses `NSURLConnection` due to it being deprecated and not
+  available at all in Swift 3 for Linux.  `THTTPSessionTransport` from the Swift2/Cocoa library that
+  uses `NSURLSession` leverages `URLSession`, providing both synchronous (with semaphores) and
+  asynchronous behavior.
 - Probably some More things I've missed here.
 
 ## Generator Notes
@@ -200,7 +210,12 @@ Swift looks for a type before it looks for a module. So if a module has the name
 `Order` for an `Order.thrift` with a struct `Order`, the code for other files names the types in it
 without the module. That only works if no other module there has a type with the same name.
 
-Most thrift libraries allow empty initialization of Structs, initializing `required` fields with nil/null/None (Python and Node generators).  Swift on the other hand requires initializers to initialize all non-Optional fields, and thus an initializer needs a value for every field that is neither `optional` nor has a default value in the IDL (unlike in the Swift 2/Cocoa generator).  In other languages, this allows the sending of NULL values in fields that are marked `required`, and thus will throw an error in Swift clients attempting to validate fields.
+Most thrift libraries allow empty initialization of Structs, initializing `required` fields with
+nil/null/None (Python and Node generators).  Swift on the other hand requires initializers to
+initialize all non-Optional fields, and thus an initializer needs a value for every field that is
+neither `optional` nor has a default value in the IDL (unlike in the Swift 2/Cocoa generator).  In
+other languages, this allows the sending of NULL values in fields that are marked `required`, and
+thus will throw an error in Swift clients attempting to validate fields.
 
 #### Names
 The values of an enum are written in small letters, and the name of a constant starts with a capital
@@ -226,33 +241,41 @@ place, such as in a list, the whole message cannot be read.
 
 #### Strings as keys
 Two strings are equal in Swift if they have the same characters, even if these are encoded in
-different ways, such as "é" as one code point or as two. So they are one key of a map and one element
-of a set, while other languages may keep both.
+different ways, such as "é" as one code point or as two. So they are one key of a map and one
+element of a set, while other languages may keep both.
 
 ## What's implemented
 #### Library
 ##### Transports
-- [x] TSocketTransport - CFSocket and PosixSocket variants available. CFSocket variant only currently available for Darwin platforms
-- [x] TSSLSocketTransport - TLS 1.2 over TCP, checks the certificate and the host name. Currently only available for Darwin platforms
-- [x] THTTPSessionTransport - On Linux, `URLSession` does not tell how much of a response has arrived. So the size of one without a `Content-Length` is checked when it is complete.
+- [x] TSocketTransport - CFSocket and PosixSocket variants available. CFSocket variant only
+  currently available for Darwin platforms
+- [x] TSSLSocketTransport - TLS 1.2 over TCP, checks the certificate and the host name. Currently
+  only available for Darwin platforms
+- [x] THTTPSessionTransport - On Linux, `URLSession` does not tell how much of a response has
+  arrived. So the size of one without a `Content-Length` is checked when it is complete.
 - [x] TSocketServer - Over TCP or a Unix domain socket
 - [x] TFramedTransport
 - [x] TMemoryBufferTransport
 - [x] TFileTransport - A few variants using File handles and file descriptors.
-- [x] TStreamTransport - Fully functional in Darwin, Foundation backing not yet completed in Linux (This limits TCFSocketTransport to Darwin)
-- [ ] HTTPServer - Currently there is no lightweight  HTTPServer implementation the Swift Standard Library, so other 3rd party alternatives are required and out of scope for the Thrift library. See the server example for how to use one.
+- [x] TStreamTransport - Fully functional in Darwin, Foundation backing not yet completed in Linux
+  (This limits TCFSocketTransport to Darwin)
+- [ ] HTTPServer - Currently there is no lightweight  HTTPServer implementation the Swift Standard
+  Library, so other 3rd party alternatives are required and out of scope for the Thrift library. See
+  the server example for how to use one.
 - [ ] Other (gz, etc)
 
 ##### Protocols
 - [x] TBinaryProtocol
 - [x] TCompactProtocol
 - [x] TJSONProtocol
-- [x] TMultiplexedProtocol - Several services on one connection, with `MultiplexedProcessor` in the server
+- [x] TMultiplexedProtocol - Several services on one connection, with `MultiplexedProcessor` in the
+  server
 
 ##### Generator
 - [x] Code Complete Generator
 - [x] Async clients
-- [x] Documentation Generation - Generator will transplant IDL docs to Swift code for easy lookup in Xcode
+- [x] Documentation Generation - Generator will transplant IDL docs to Swift code for easy lookup in
+  Xcode
 - [x] Default Values
 - [ ] no_strict mode
 - [x] Namespacing - One module for each namespace, with the option `namespaced`
@@ -263,8 +286,8 @@ of a set, while other languages may keep both.
 compiler of 0.23.0 still builds, but lacks most of what follows.
 
 On the wire:
-- The binary and the compact protocol write a `uuid` in network byte order, as the specification says.
-  Its two halves were swapped, so 0.23.0 reads another value.
+- The binary and the compact protocol write a `uuid` in network byte order, as the specification
+  says. Its two halves were swapped, so 0.23.0 reads another value.
 - If a handler throws an error that the IDL does not declare, the client gets a `TApplicationError`
   with the code `internalError`. It used to get no reply.
 - `TApplicationError` has the codes of the other languages for `invalidTransform` (8) and
@@ -278,11 +301,13 @@ For programs:
   struct could not be read.
 - A server calls the handler of a one-way function. It used to ignore the call.
 - A client throws a `TApplicationError` if a reply does not belong to its call.
-- `TSocketTransport` closes the connection when a read or a write fails. Its `write(data:)` can throw.
-- `THTTPSessionTransport` calls `responseValidate` for every response, and reports `timedOut` only for
-  a timeout.
+- `TSocketTransport` closes the connection when a read or a write fails. Its `write(data:)` can
+  throw.
+- `THTTPSessionTransport` calls `responseValidate` for every response, and reports `timedOut` only
+  for a timeout.
 - TLS needs version 1.2 or later.
 - A subclass of `TSocketServer` that overrides an initializer has to take the new parameters
   `configuration` and `clientTimeout`.
-- If two values of an enum have the same number, a `switch` has one case for both, see [Names](#names).
+- If two values of an enum have the same number, a `switch` has one case for both, see
+  [Names](#names).
 - With the option `namespaced`, a Swift file has the name of its IDL file.

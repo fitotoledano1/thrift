@@ -96,7 +96,9 @@ public class ParametersBase {
       case "--protocol":
         guard value != nil else { throw ParserError.missingParameter(argument: name) }
         // test.py names a protocol with multiplexing like this.
-        let multiplexed: [String: Protocol] = ["multi": .binary, "multic": .compact, "multij": .json]
+        let multiplexed: [String: Protocol] = [
+          "multi": .binary, "multic": .compact, "multij": .json,
+        ]
         if let inner = multiplexed[value!] {
           proto = inner
           multiplex = true

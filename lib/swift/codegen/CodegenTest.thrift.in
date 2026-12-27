@@ -209,7 +209,7 @@ struct EnumFields {
   2: ZeroLast zeroLast
 }
 
-/** A struct holds 2 of the ones before, so the default value of the last one has 2^20 of the first. */
+/** Each struct holds 2 of the one before, so the last one has 2^20 of the first by default. */
 struct Nested0 {
   1: i32 number,
   2: string text = "x"
@@ -305,7 +305,8 @@ const class protocol = {"init": 1, "inout": 2}
 const list<switch> any = [{"self": "x"}, {"init": {"init": 3}}, {"Type": 5}, {"Protocol": 6}]
 
 service protocol {
-  class return(1: class self, 2: switch inout) throws (1: throw in, 2: CodegenTestBase.BaseError self),
+  class return(1: class self, 2: switch inout)
+    throws (1: throw in, 2: CodegenTestBase.BaseError self),
   i32 init(1: i32 init, 2: while let),
   oneway void repeat(1: i32 self)
 }

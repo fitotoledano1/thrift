@@ -56,9 +56,9 @@ class TestServer {
     }
   }
 
-  private func serve<Processor: TProcessor, P: TProtocol>(_ processor: Processor,
-                                                          _ proto: P.Type,
-                                                          _ parameters: TestServerParameters) throws {
+  private func serve<Processor: TProcessor, P: TProtocol>(
+    _ processor: Processor, _ proto: P.Type, _ parameters: TestServerParameters
+  ) throws {
     switch (parameters.transport, parameters.domainSocket) {
     case (.buffered, .none):
       server = try TSocketServer(port: parameters.port!, inProtocol: proto, outProtocol: proto, processor: processor)

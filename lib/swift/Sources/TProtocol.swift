@@ -114,7 +114,8 @@ public extension TProtocol {
 
   func validateValue(_ value: Any?, named name: String) throws {
     if value == nil {
-      throw TProtocolError(error: .invalidData, message: "Missing required value for field: \(name)")
+      throw TProtocolError(error: .invalidData,
+                           message: "Missing required value for field: \(name)")
     }
   }
 
@@ -266,7 +267,8 @@ extension String {
     // Bytes that are not valid have been replaced.
     let isValid = withUTF8 { text in
       bytes.withUnsafeBytes {
-        $0.count == text.count && ($0.isEmpty || memcmp($0.baseAddress!, text.baseAddress!, $0.count) == 0)
+        $0.count == text.count
+          && ($0.isEmpty || memcmp($0.baseAddress!, text.baseAddress!, $0.count) == 0)
       }
     }
     guard isValid else {

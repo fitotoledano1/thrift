@@ -375,26 +375,29 @@ class TJSONProtocolTests: XCTestCase {
         XCTAssertLessThan(read.calls, 10)
     }
 
-    /// A transport can lend what it has in memory, but it does not have to. That makes no difference
-    /// for the value, for an error, or for where the next value begins.
+    /// A transport can lend what it has in memory, but it does not have to. That makes no
+    /// difference for the value, for an error, or for where the next value begins.
     func testStringsAreTheSameWithEveryTransport() {
         let strings = [
-            "", "a", "abc", "Größe 世界 😀", "\\n", "a\\n", "\\na", "a\\\"b\\\\c\\/d", "\\u0041", "a\\u00e9b",
-            "\\ud83d\\ude00", "x\\ud83d\\ude00y", "\\ud83d", "\\ud83dx", "\\ud83d\\n", "\\ud83d\\u0041", "\\ude00",
+            "", "a", "abc", "Größe 世界 😀", "\\n", "a\\n", "\\na", "a\\\"b\\\\c\\/d", "\\u0041",
+            "a\\u00e9b", "\\ud83d\\ude00", "x\\ud83d\\ude00y", "\\ud83d", "\\ud83dx", "\\ud83d\\n",
+            "\\ud83d\\u0041", "\\ude00",
             "\\x", "\\u12g4", "\\u12", "\\", "tab\there", String(repeating: "long ", count: 50),
         ]
         for string in strings {
-            for (json, limit) in [("\"\(string)\"", 1000), ("\"\(string)\",1", 1000), ("\"\(string)", 1000),
-                                  (string, 1000), ("\"\(string)\"", string.utf8.count + 1), ("\"\(string)\"", 1)] {
+            let quoted = "\"\(string)\""
+            for (json, limit) in [(quoted, 1000), (quoted + ",1", 1000), ("\"\(string)", 1000),
+                                  (string, 1000), (quoted, string.utf8.count + 1), (quoted, 1)] {
                 func result(_ wrap: (TMemoryBufferTransport) -> TTransport) -> String {
-                    let memory = TMemoryBufferTransport(readBuffer: Data("[".utf8) + Data(json.utf8))
+                    let memory = TMemoryBufferTransport(readBuffer: Data("[\(json)".utf8))
                     _ = try? memory.read(size: 1)
                     memory.configuration.maxMessageSize = limit
                     let proto = TJSONProtocol(on: wrap(memory))
                     let value = Result { try proto.readJsonString(skipContext: false) }
                     return "\(value), \(memory.bytesRemainingInBuffer) bytes left"
                 }
-                XCTAssertEqual(result { $0 }, result { PlainTransport($0) }, "\(json), at most \(limit)")
+                XCTAssertEqual(result { $0 }, result { PlainTransport($0) },
+                               "\(json), at most \(limit)")
             }
         }
     }

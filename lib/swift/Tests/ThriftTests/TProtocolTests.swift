@@ -80,7 +80,8 @@ class TProtocolTests: XCTestCase {
   /// Reads a value of any type.
   private func text(of type: TType, from proto: TProtocol) throws -> String {
     func texts(_ count: Int32, _ types: TType...) throws -> String {
-      return try (0..<count).map { _ in try types.map { try text(of: $0, from: proto) } }.description
+      let all = try (0..<count).map { _ in try types.map { try text(of: $0, from: proto) } }
+      return all.description
     }
     switch type {
     case .bool: return try "\(proto.read() as Bool)"
@@ -91,8 +92,12 @@ class TProtocolTests: XCTestCase {
     case .double: return try "\(proto.read() as Double)"
     case .string: return try "\([UInt8](proto.read() as Data))"
     case .uuid: return try "\(proto.read() as UUID)"
-    case .list, .set: let (element, count) = try proto.readListBegin(); return try texts(count, element)
-    case .map: let (key, value, count) = try proto.readMapBegin(); return try texts(count, key, value)
+    case .list, .set:
+      let (element, count) = try proto.readListBegin()
+      return try texts(count, element)
+    case .map:
+      let (key, value, count) = try proto.readMapBegin()
+      return try texts(count, key, value)
     case .struct:
       _ = try proto.readStructBegin()
       var fields = ""

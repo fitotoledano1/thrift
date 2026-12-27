@@ -68,7 +68,8 @@ class TestClient {
                           serviceName: String) throws -> TProtocol {
     func make<P: TProtocol>(_ proto: P.Type) -> TProtocol {
       return parameters.multiplex
-        ? TMultiplexedProtocol<P>(on: transport, serviceName: serviceName) : proto.init(on: transport)
+        ? TMultiplexedProtocol<P>(on: transport, serviceName: serviceName)
+        : proto.init(on: transport)
     }
 
     switch parameters.proto {

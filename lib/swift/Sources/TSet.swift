@@ -39,7 +39,8 @@ public struct TSet<Element : TSerializable & Hashable> : SetAlgebra, Hashable, C
 
   public var indices: Indices { return storage.indices }
 
-  // Must implement isEmpty even though both SetAlgebra and Collection provide it due to their conflicting default implementations
+  // Must implement isEmpty even though both SetAlgebra and Collection provide it due to their
+  // conflicting default implementations
   public var isEmpty: Bool { return storage.isEmpty }
 
   public func distance(from start: Index, to end: Index) -> IndexDistance {

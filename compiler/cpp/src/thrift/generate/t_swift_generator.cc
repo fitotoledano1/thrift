@@ -1509,7 +1509,8 @@ void t_swift_generator::generate_swift_struct_writer(ostream& out,
   for (t_field* tfield : members) {
     string value = "val";
     if (is_union) {
-      indent(out) << "case ." << maybe_escape_identifier(tfield->get_name()) << "(let val):" << '\n';
+      indent(out) << "case ." << maybe_escape_identifier(tfield->get_name()) << "(let val):"
+                  << '\n';
       indent_up();
     } else if (field_is_optional(tfield)) {
       indent(out) << "if let val = " << member("self", tfield);
@@ -2384,8 +2385,8 @@ void t_swift_generator::generate_swift_service_client_recv_function_implementati
 
     // check for an exception, and that the reply belongs to this call
 
-    indent(out) << "try inProtocol.readResultMessageBegin(name: \"" << tfunction->get_name() << "\", "
-                << "sequenceID: " << (needs_protocol ? "0" : "sequenceID") << ")" << '\n';
+    indent(out) << "try inProtocol.readResultMessageBegin(name: \"" << tfunction->get_name()
+                << "\", sequenceID: " << (needs_protocol ? "0" : "sequenceID") << ")" << '\n';
 
     string resultname = function_result_helper_struct_type(tservice, tfunction);
     indent(out);
@@ -3006,7 +3007,8 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
         << indent() << "try inProtocol.readMessageEnd()" << '\n'
         << indent() << "if messageType != .oneway";
     block_open(out);
-    out << indent() << "let ex = TApplicationError(error: .unknownMethod(methodName: messageName))" << '\n'
+    out << indent() << "let ex = TApplicationError(error: .unknownMethod(methodName: messageName))"
+        << '\n'
         << indent() << "try outProtocol.writeException(messageName: messageName, sequenceID: sequenceID, ex: ex)" << '\n'
         << indent() << "try outProtocol.transport.flush()" << '\n';
     block_close(out);

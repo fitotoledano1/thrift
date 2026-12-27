@@ -57,21 +57,26 @@ public extension TStruct {
   /// - parameter block: block for handling property
   ///
   /// - throws: rethrows any Error thrown in block
-  private func forEach(_ block: (_ name: String, _ value: TSerializable, _ id: Int32) throws -> Void) throws {
+  private func forEach(
+    _ block: (_ name: String, _ value: TSerializable, _ id: Int32) throws -> Void
+  ) throws {
     // Mirror the object, getting (name: String?, value: Any) for every property
     let mirror = Mirror(reflecting: self)
     // Generated code builds the dictionary each time it is asked for it.
     let fieldIds: [String: Int32] = Self.fieldIds
-    guard fieldIds.isEmpty || mirror.children.contains(where: { fieldIds[$0.label ?? ""] != nil }) else {
-      throw TProtocolError(error: .notImplemented,
-                           message: "\(Self.self) has no names of its properties. Generate its code again")
+    guard fieldIds.isEmpty
+      || mirror.children.contains(where: { fieldIds[$0.label ?? ""] != nil }) else {
+      throw TProtocolError(
+        error: .notImplemented,
+        message: "\(Self.self) has no names of its properties. Generate its code again")
     }
 
     // Iterate through all children, ignore empty property names
     for (propName, propValue) in mirror.children {
       guard let propName = propName else { continue }
 
-      if let tval = unwrap(any: propValue, parent: mirror) as? TSerializable, let id = fieldIds[propName] {
+      if let tval = unwrap(any: propValue, parent: mirror) as? TSerializable,
+        let id = fieldIds[propName] {
         try block(propName, tval, id)
       }
     }
