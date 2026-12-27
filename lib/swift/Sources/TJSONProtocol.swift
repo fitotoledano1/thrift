@@ -25,7 +25,7 @@ import Foundation
     Please see the C++ class header for a detailed description of the protocol's wire format
     Adapted from netstd C# version
  */
-public class TJSONProtocol: TProtocol {
+public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
     static let Version: Int = 1
 
     public var transport: TTransport
@@ -34,6 +34,7 @@ public class TJSONProtocol: TProtocol {
     // Temporary buffer used by several methods
     private var tempBuffer: [UInt8] = [0,0,0,0]
     private var budget = TMessageBudget()
+    let keyReading: TKeyReading? = TKeyReading()
     private var contextStack: JSONContextStack = JSONContextStack()
     private var currentContext: JSONBaseContext?
     private var context: JSONBaseContext {
@@ -580,6 +581,7 @@ public class TJSONProtocol: TProtocol {
         guard let str = String(utf8: buf) else {
             throw TProtocolError(error: .invalidData, message: "Cannot convert bytes to string")
         }
+        try keyReading?.check(str)
         return str
     }
 
@@ -609,7 +611,9 @@ public class TJSONProtocol: TProtocol {
     }
 
     public func read() throws -> Double {
-        return try readJsonDouble()
+        let value = try readJsonDouble()
+        keyReading?.count(value)
+        return value
     }
 
     public func read() throws -> Data {

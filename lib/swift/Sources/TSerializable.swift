@@ -72,6 +72,64 @@ extension String {
   }
 }
 
+/// What a protocol knows about the elements of sets and the keys of maps while it reads them.
+final class TKeyReading {
+  /// Whether the protocol calls check(_:) and count(_:). One from outside of this library does not.
+  private let isInformed: Bool
+  /// How many elements and keys the current value is part of
+  private var depth = 0
+  /// How many NaNs were read so far
+  private(set) var numberOfNaNs = 0
+
+  init(isInformed: Bool = true) {
+    self.isInformed = isInformed
+  }
+
+  static func of(_ proto: TProtocol) -> TKeyReading {
+    return (proto as? TKeyReadingProtocol)?.keyReading ?? TKeyReading(isInformed: false)
+  }
+
+  /// Call this for every string. It throws if the string is part of an element or a key and has a
+  /// long run of combining marks: to hash a struct or a list is to hash all of its strings.
+  func check(_ string: String) throws {
+    if depth > 0 {
+      try string.checkCombiningMarks()
+    }
+  }
+
+  /// Call this for every double.
+  func count(_ double: Double) {
+    if double.isNaN {
+      numberOfNaNs += 1
+    }
+  }
+
+  /// Reads an element or a key.
+  func read<Key: TSerializable>(from proto: TProtocol) throws -> Key {
+    depth += 1
+    defer { depth -= 1 }
+    return try Key.read(from: proto)
+  }
+
+  /// The `nanKey` of an element or a key. Before it was read, `numberOfNaNs` was `number`.
+  ///
+  /// To compare a set with itself is to hash everything in it once more, and with sets inside of
+  /// sets, that would happen at every level. So this only does it if there is a NaN.
+  func nanKey<Key: Hashable>(of key: Key, since number: Int) throws -> Int? {
+    if !isInformed {
+      try (key as? String)?.checkCombiningMarks()
+    } else if numberOfNaNs == number {
+      return nil
+    }
+    return key.nanKey
+  }
+}
+
+/// The protocols of this library, and the wrappers around them
+protocol TKeyReadingProtocol {
+  var keyReading: TKeyReading? { get }
+}
+
 /// Default read/write for primitive Thrift types:
 /// Bool, Int8 (byte), Int16, Int32, Int64, Double, String
 

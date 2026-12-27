@@ -42,7 +42,7 @@ public enum TCType: UInt8 {
 }
 
 
-public class TCompactProtocol: TProtocol {
+public class TCompactProtocol: TProtocol, TKeyReadingProtocol {
   public static let protocolID: UInt8  = 0x82
   public static let version: UInt8     = 1
   public static let versionMask: UInt8 = 0x1F // 0001 1111
@@ -63,6 +63,7 @@ public class TCompactProtocol: TProtocol {
   var currentMessageName: String?
 
   private var budget = TMessageBudget()
+  let keyReading: TKeyReading? = TKeyReading()
 
   public required init(on transport: TTransport) {
     self.transport = transport
@@ -354,6 +355,7 @@ public class TCompactProtocol: TProtocol {
     guard let str = String(utf8: try readBinary(try readSize())) else {
       throw TProtocolError(error: .invalidData, message: "Couldn't encode UTF-8 from data read")
     }
+    try keyReading?.check(str)
     return str
   }
   
@@ -404,7 +406,9 @@ public class TCompactProtocol: TProtocol {
     for (index, byte) in buff.enumerated() {
       bits |= UInt64(byte) << (8 * UInt64(index))
     }
-    return Double(bitPattern: bits)
+    let val = Double(bitPattern: bits)
+    keyReading?.count(val)
+    return val
   }
   
   public func read() throws -> Data {

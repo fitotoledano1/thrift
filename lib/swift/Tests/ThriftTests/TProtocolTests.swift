@@ -138,6 +138,46 @@ class TProtocolTests: XCTestCase {
     }
   }
 
+  func testLongRunsOfCombiningMarksInsideOfAKeyAreNotHashed() throws {
+    let text = "a" + String(repeating: "\u{301}\u{323}", count: 5000)
+    let inKeys: [(TProtocol) throws -> Void] = [
+      { try $0.writeSetBegin(elementType: .list, size: 1) },
+      { try $0.writeMapBegin(keyType: .list, valueType: .i32, size: 1) },
+      { try $0.writeSetBegin(elementType: .map, size: 1)
+        try $0.writeMapBegin(keyType: .i32, valueType: .list, size: 1)
+        try $0.write(1 as Int32) }
+    ]
+    let reads: [(TProtocol) throws -> Void] = [
+      { _ = try TSet<TList<String>>.read(from: $0) },
+      { _ = try TMap<TList<String>, Int32>.read(from: $0) },
+      { _ = try TSet<TMap<Int32, TList<String>>>.read(from: $0) }
+    ]
+    let protocols: [() -> TProtocol] = [
+      { TBinaryProtocol(on: self.transport) }, { TCompactProtocol(on: self.transport) },
+      { TJSONProtocol(on: self.transport) },
+      { TMultiplexedProtocol<TBinaryProtocol>(on: self.transport, serviceName: "a") },
+      { TProtocolDecorator(proto: TCompactProtocol(on: self.transport)) }
+    ]
+    for makeProtocol in protocols {
+      for (begin, read) in zip(inKeys, reads) {
+        transport.clear()
+        let proto = makeProtocol()
+        try begin(proto)
+        try TList<String>([text]).write(to: proto)
+        turnAround()
+        XCTAssertThrowsError(try read(makeProtocol()), "\(proto)") { error in
+          XCTAssertTrue("\(error)".contains("combining marks"), "\(proto) \(error)")
+        }
+      }
+      // The value of a map is not a key.
+      transport.clear()
+      let map: TMap<String, TList<String>> = ["a": [text]]
+      try map.write(to: makeProtocol())
+      turnAround()
+      XCTAssertEqual(try TMap<String, TList<String>>.read(from: makeProtocol()), map)
+    }
+  }
+
   /// Passes a value through all protocols, one after the other, and checks that none of them
   /// reads a value from input that ends too early.
   private func assertRoundTrip<T: TSerializable & Equatable>(_ value: T,

@@ -19,7 +19,7 @@
 
 import Foundation
 
-class TProtocolDecorator: TProtocol {
+class TProtocolDecorator: TProtocol, TKeyReadingProtocol {
 
   private let proto: TProtocol
   var transport: TTransport
@@ -27,6 +27,10 @@ class TProtocolDecorator: TProtocol {
   var recursionDepth: Int {
     get { return proto.recursionDepth }
     set { proto.recursionDepth = newValue }
+  }
+
+  var keyReading: TKeyReading? {
+    return (proto as? TKeyReadingProtocol)?.keyReading
   }
 
   init(proto: TProtocol) {
