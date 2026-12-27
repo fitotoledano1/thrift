@@ -19,6 +19,16 @@
 
 import Foundation
 
+/// A transport that can lend the data that it already has in memory, like `borrow` and `consume` in
+/// C++. So a protocol does not have to ask it for every byte.
+protocol TLendingTransport {
+  /// Returns at most `size` bytes that can be read without waiting for the peer, maybe none.
+  func borrow(size: Int) -> Data
+
+  /// Takes the first `size` bytes of these as read.
+  func consume(size: Int)
+}
+
 /// What a transport has read from its socket before anybody asked for it.
 ///
 /// The protocols read most values on their own, and TJSONProtocol even most characters. A system
@@ -40,11 +50,19 @@ struct TReadAhead {
       position = 0
     }
     let data = bytes.subdata(in: position..<position + min(size, bytes.count - position))
-    position += data.count
+    consume(size: data.count)
+    return data
+  }
+
+  func borrow(size: Int) -> Data {
+    return bytes[position..<position + min(size, bytes.count - position)]
+  }
+
+  mutating func consume(size: Int) {
+    position += size
     if position == bytes.count {
       // A connection can be idle for a long time.
       self = TReadAhead()
     }
-    return data
   }
 }

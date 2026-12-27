@@ -24,7 +24,7 @@ import Foundation
 /// Once nobody reads from a pipe any more, a write to it raises SIGPIPE, which ends the program by
 /// default. With `signal(SIGPIPE, SIG_IGN)`, the write throws an error instead. A write to a socket
 /// always does.
-public class TFileHandleTransport: TTransport {
+public class TFileHandleTransport: TTransport, TLendingTransport {
   /// The limits for what the protocols read from this transport.
   public var configuration = TConfiguration()
 
@@ -68,6 +68,14 @@ public class TFileHandleTransport: TTransport {
     return data
   }
   
+  func borrow(size: Int) -> Data {
+    return readAhead?.borrow(size: size) ?? Data()
+  }
+
+  func consume(size: Int) {
+    readAhead?.consume(size: size)
+  }
+
   public func write(data: Data) throws {
     if outputFileHandle === FileHandle.nullDevice {
       return
