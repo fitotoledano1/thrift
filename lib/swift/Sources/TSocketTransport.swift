@@ -159,8 +159,10 @@ public class TSocketTransport : TTransport {
   /// before the data arrives.
   static let maxReadSize = 16384
 
-  /// The socket, or -1 once the transport is closed.
+  /// The socket, or -1 once the transport is closed. Leave reading from it to the transport, which
+  /// can have more of the data already than it was asked for.
   public var socketDescriptor: Int32
+  private var readAhead = TReadAhead()
 
   /// The socket that the transport was created with, also once it is closed.
   let originalDescriptor: Int32
@@ -385,7 +387,7 @@ public class TSocketTransport : TTransport {
       throw TTransportError(error: .negativeSize, message: "Cannot read \(size) bytes")
     }
     do {
-      return try TSocketTransport.read(from: socketDescriptor, size: size)
+      return try readAhead.read(from: socketDescriptor, size: size)
     } catch {
       // Without a timeout, this is a non-blocking socket that has no data yet.
       if timeout == 0, case .timedOut? = (error as? TTransportError)?.error {
