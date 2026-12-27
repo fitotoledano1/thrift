@@ -280,7 +280,7 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
   /// itself, or a TFramedTransport around one. Any other transport that closes its descriptor needs
   /// one of its own: `dup(fileHandle.fileDescriptor)`.
   open func createTransport(fileHandle: FileHandle) -> TTransport {
-    let transport = TFileHandleTransport(fileHandle: fileHandle)
+    let transport = TFileHandleTransport(connection: fileHandle)
     transport.configuration = configuration
     return transport
   }
