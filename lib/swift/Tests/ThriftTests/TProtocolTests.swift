@@ -224,6 +224,36 @@ class TProtocolTests: XCTestCase {
     XCTAssertEqual(transport.writeBuffer, Data([3, 0, 1, 7, 3, 0, 2, 8, 3, 0, 3, 9, 0]))
   }
 
+  func testStructsOutsideOfAMessageAfterAnError() throws {
+    let value = ErrorStruct("a")
+    for proto in protocols {
+      transport.clear()
+      try value.write(to: proto)
+      let good = transport.writeBuffer
+      for size in 0..<good.count {
+        transport.reset(readBuffer: good.prefix(size))
+        XCTAssertThrowsError(try ErrorStruct.read(from: proto), "\(proto) \(size)")
+        transport.reset(readBuffer: good)
+        XCTAssertEqual(try ErrorStruct.read(from: proto), value, "\(proto) \(size)")
+      }
+
+      // The limit ends the struct in the middle.
+      transport.configuration.recursionLimit = 1
+      XCTAssertThrowsError(try ErrorStruct("a", inside: true).write(to: proto), "\(proto)")
+      transport.configuration.recursionLimit = 64
+      transport.clear()
+      try value.write(to: proto)
+      XCTAssertEqual(transport.writeBuffer, good, "\(proto)")
+
+      // A struct in a list belongs to the list.
+      transport.clear()
+      let list: TList<ErrorStruct> = [value, value]
+      try list.write(to: proto)
+      turnAround()
+      XCTAssertEqual(try TList<ErrorStruct>.read(from: proto), list, "\(proto)")
+    }
+  }
+
   func testReadsTheNextReplyAfterAnException() throws {
     for proto in protocols {
       try proto.writeException(messageName: "f", sequenceID: 1,
@@ -262,6 +292,34 @@ class TProtocolTests: XCTestCase {
         }
       }
     }
+  }
+}
+
+/// A struct with an exception in it, or with another one of these
+private struct ErrorStruct: TSerializable, Hashable {
+  static let thriftType = TType.struct
+  let error: TApplicationError
+  let isInside: Bool
+
+  init(_ message: String, inside isInside: Bool = false) {
+    error = TApplicationError(error: .internalError, message: message)
+    self.isInside = isInside
+  }
+
+  static func read(from proto: TProtocol) throws -> ErrorStruct {
+    return ErrorStruct(try TApplicationError.read(from: proto).message ?? "")
+  }
+
+  func write(to proto: TProtocol) throws {
+    guard isInside else {
+      return try error.write(to: proto)
+    }
+    try proto.incrementRecursionDepth()
+    defer { proto.decrementRecursionDepth() }
+    try proto.writeStructBegin(name: "")
+    try proto.writeFieldValue(error, name: "", type: .struct, id: 1)
+    try proto.writeFieldStop()
+    try proto.writeStructEnd()
   }
 }
 

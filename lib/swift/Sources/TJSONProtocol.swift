@@ -29,7 +29,19 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
     static let Version: Int = 1
 
     public var transport: TTransport
-    public var recursionDepth: Int = 0
+    public var recursionDepth: Int = 0 {
+        didSet {
+            if oldValue == 0 {
+                isStructComplete = false
+            } else if recursionDepth == 0 && !isStructComplete {
+                // An error has ended the outermost struct, and with it what was around it. The
+                // next struct does not belong to that.
+                resetContext()
+            }
+        }
+    }
+    /// Whether the outermost struct has come to its end
+    private var isStructComplete = true
 
     // Temporary buffer used by several methods
     private var tempBuffer: [UInt8] = [0,0,0,0]
@@ -79,6 +91,7 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
      Pop current JSON context from the context stack
      */
     func popContext() {
+        guard !contextStack.isEmpty() else { return }
         _ = contextStack.pop()
         currentContext = contextStack.isEmpty() ? JSONBaseContext(on: self) : contextStack.peek()
     }
@@ -500,6 +513,7 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
 
     public func readStructEnd() throws {
         try readJsonObjectEnd()
+        isStructComplete = recursionDepth == 1
     }
 
     public func readFieldBegin() throws -> (String, TType, Int32) {
@@ -657,6 +671,7 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
 
     public func writeStructEnd() throws {
         try writeJsonObjectEnd()
+        isStructComplete = recursionDepth == 1
     }
 
     public func writeFieldBegin(name: String, type fieldType: TType, fieldID: Int32) throws {
