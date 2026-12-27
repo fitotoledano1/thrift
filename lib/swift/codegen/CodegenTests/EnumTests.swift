@@ -49,4 +49,13 @@ final class EnumTests: XCTestCase {
     transport.reset(readBuffer: transport.writeBuffer)
     XCTAssertEqual(try TMap<Level, String>.read(from: TBinaryProtocol(on: transport)), LEVELS)
   }
+
+  func testDefaultValueCalledNoneIsNotNil() throws {
+    let nothing = TBinaryProtocol(on: TMemoryBufferTransport(readBuffer: Data([0])))
+    for party in [Party(), QUIET_PARTY, Weekend().party, try Party.read(from: nothing)] {
+      XCTAssertEqual(party.Noise?.rawValue, 2)
+      XCTAssertEqual(party.later.map { $0.rawValue }, [2])
+      XCTAssertEqual(party.level, .low)
+    }
+  }
 }

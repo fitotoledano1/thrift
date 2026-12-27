@@ -366,12 +366,17 @@ private:
       return "";
     }
     try {
-      std::ostringstream value;
-      render_const_value(value, tfield->get_type(), tfield->get_value(), tstruct);
-      return value.str();
+      return render_field_value(tfield, tfield->get_value(), tstruct);
     } catch (const string&) {
       return "";
     }
+  }
+
+  /** Renders the value of a field. For an optional one, .none alone would be nil. */
+  string render_field_value(t_field* tfield, t_const_value* value, t_struct* scope) {
+    std::ostringstream out;
+    render_const_value(out, tfield->get_type(), value, scope);
+    return field_is_optional(tfield) && out.str() == ".`none`" ? ".some(.none)" : out.str();
   }
 
   /**
@@ -3219,7 +3224,7 @@ void t_swift_generator::render_const_value(ostream& out,
       out << argument_label(tfield) << ": ";
 
       if (field_value) {
-        render_const_value(out, tfield->get_type(), field_value, scope);
+        out << render_field_value(tfield, field_value, scope);
       } else if (!idl_default.empty()) {
         out << idl_default;
       } else if (optional) {

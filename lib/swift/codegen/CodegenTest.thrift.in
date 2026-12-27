@@ -215,6 +215,24 @@ enum Level {
 const Level MINOR_LEVEL = Level.MINOR
 const map<Level, string> LEVELS = {Level.MINOR: "minor", Level.HIGH: "high"}
 
+/** In Swift, .none is also the name for the absence of an optional value. */
+enum Noise {
+  LOUD = 1,
+  NONE = 2
+}
+
+struct Party {
+  1: optional Noise Noise = Noise.NONE,
+  2: list<Noise> later = [Noise.NONE],
+  3: Level level = Level.MINOR
+}
+
+const Party QUIET_PARTY = {"Noise": Noise.NONE}
+
+struct Weekend {
+  1: Party party = {"Noise": Noise.NONE}
+}
+
 // Names that are keywords in Swift
 
 enum repeat {
