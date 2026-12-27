@@ -108,6 +108,8 @@ extension TApplicationError : TSerializable {
   public static var thriftType: TType { return .struct }
   
   public static func read(from proto: TProtocol) throws -> TApplicationError {
+    try proto.incrementRecursionDepth()
+    defer { proto.decrementRecursionDepth() }
     var errorCode: Int = 0
     var message: String? = nil
     _ = try proto.readStructBegin()
@@ -133,6 +135,8 @@ extension TApplicationError : TSerializable {
   }
 
   public func write(to proto: TProtocol) throws {
+    try proto.incrementRecursionDepth()
+    defer { proto.decrementRecursionDepth() }
     try proto.writeStructBegin(name: "TApplicationException")
     
     try proto.writeFieldBegin(name: "message", type: .string, fieldID: 1)
