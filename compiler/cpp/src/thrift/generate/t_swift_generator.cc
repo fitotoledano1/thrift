@@ -154,6 +154,7 @@ public:
                                               bool is_result,
                                               bool is_private);
   void generate_swift_struct_reader(ostream& out, t_struct* tstruct, bool is_private);
+  void generate_swift_struct_writer(ostream& out, t_struct* tstruct, bool is_private);
 
 
   void generate_swift_struct_printable_extension(ostream& out, t_struct* tstruct);
@@ -1244,7 +1245,7 @@ void t_swift_generator::generate_swift_struct_thrift_extension(ostream& out,
 
   out << '\n';
   if (!gen_cocoa_) {
-    /** Swift 3, no writer we just write field ID's */
+    /** Swift 3 */
     string access = (is_private) ? (gen_cocoa_ ? "private" : "fileprivate") : "public";
     // generate fieldID's dictionary
     out << indent() << access << " static var fieldIds: [" << library_name("String") << ": "
@@ -1274,6 +1275,7 @@ void t_swift_generator::generate_swift_struct_thrift_extension(ostream& out,
     } else {
       generate_swift_struct_reader(out, tstruct, is_private);
     }
+    generate_swift_struct_writer(out, tstruct, is_private);
   } else {
     /** Legacy Swift2/Cocoa */
 
@@ -1390,6 +1392,59 @@ void t_swift_generator::generate_swift_union_reader(ostream& out, t_struct* tstr
   indent(out) << "try proto.readStructEnd()" << '\n';
 
   indent(out) << "return ret" << '\n';
+  block_close(out);
+  out << '\n';
+}
+
+/**
+ * Generates a function to write a struct or a union to a protocol. (TStruct
+ * compliance)
+ *
+ * @param tstruct The structure definition
+ * @param is_private
+ *                Is the struct public or private
+ */
+void t_swift_generator::generate_swift_struct_writer(ostream& out,
+                                                     t_struct* tstruct,
+                                                     bool is_private) {
+  indent(out) << (is_private ? "fileprivate" : "public")
+              << " func write(to proto: TProtocol) throws";
+  block_open(out);
+  indent(out) << "try proto.incrementRecursionDepth()" << '\n';
+  indent(out) << "defer { proto.decrementRecursionDepth() }" << '\n';
+  indent(out) << "try proto.writeStructBegin(name: \"" << tstruct->get_name() << "\")" << '\n';
+
+  const vector<t_field*>& members = tstruct->get_members();
+  bool is_union = tstruct->is_union() && !members.empty();
+  if (is_union) {
+    indent(out) << "switch self {" << '\n';
+  }
+  for (t_field* tfield : members) {
+    string value = "val";
+    if (is_union) {
+      indent(out) << "case ." << maybe_escape_identifier(tfield->get_name()) << "(let val):" << '\n';
+      indent_up();
+    } else if (field_is_optional(tfield)) {
+      indent(out) << "if let val = " << member("self", tfield);
+      block_open(out);
+    } else {
+      value = member("self", tfield);
+    }
+    indent(out) << "try proto.writeFieldValue(" << value << ", name: \"" << tfield->get_name()
+                << "\", type: " << type_to_enum(tfield->get_type()) << ", id: "
+                << tfield->get_key() << ")" << '\n';
+    if (is_union) {
+      indent_down();
+    } else if (field_is_optional(tfield)) {
+      block_close(out);
+    }
+  }
+  if (is_union) {
+    indent(out) << "}" << '\n';
+  }
+
+  indent(out) << "try proto.writeFieldStop()" << '\n';
+  indent(out) << "try proto.writeStructEnd()" << '\n';
   block_close(out);
   out << '\n';
 }

@@ -254,6 +254,13 @@ class TProtocolTests: XCTestCase {
     }
   }
 
+  func testStructWithoutTheNamesOfItsPropertiesIsNotWritten() throws {
+    // As if its module had been built without them
+    XCTAssertThrowsError(try NamelessStruct().write(to: TBinaryProtocol(on: transport))) {
+      XCTAssertTrue("\($0)".contains("NamelessStruct"), "\($0)")
+    }
+  }
+
   func testReadsTheNextReplyAfterAnException() throws {
     for proto in protocols {
       try proto.writeException(messageName: "f", sequenceID: 1,
@@ -337,6 +344,17 @@ private struct CountingStruct: TStruct {
   var c: Int8 = 9
 
   static func read(from proto: TProtocol) throws -> CountingStruct {
+    throw TProtocolError(error: .notImplemented)
+  }
+}
+
+private struct NamelessStruct: TStruct {
+  static let fieldIds: [String: Int32] = ["a": 1]
+  static let structName = "S"
+
+  var other: Int8 = 7
+
+  static func read(from proto: TProtocol) throws -> NamelessStruct {
     throw TProtocolError(error: .notImplemented)
   }
 }

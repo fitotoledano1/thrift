@@ -87,8 +87,10 @@ tested="$(sed -n 's/^import \(Gen_.*\)$/"\1"/p' "$here"/CodegenTests/*.swift |
   echo "  dependencies: [.package(path: \"$root/lib/swift\")],"
   echo '  targets: ['
   thrift='.product(name: "Thrift", package: "swift")'
+  # An app can be built without the names of its properties, to make it smaller.
+  settings='swiftSettings: [.unsafeFlags(["-Xfrontend", "-disable-reflection-metadata"])]'
   for target in "${targets[@]}"; do
-    echo "    .target(name: \"$target\", dependencies: [$thrift]),"
+    echo "    .target(name: \"$target\", dependencies: [$thrift], $settings),"
   done
   echo "    .target(name: \"Codegen_Shared\", dependencies: [$thrift],"
   echo "      path: \"Sources/Codegen.Shared\"),"
