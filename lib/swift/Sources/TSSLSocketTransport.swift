@@ -22,7 +22,6 @@ import Foundation
 #if os(Linux)
 public class TSSLSocketTransport {
   init(hostname: String, port: UInt16) {
-    // FIXME!
     assert(false, "Security not available in Linux, TSSLSocketTransport Unavailable for now")
   }
 }

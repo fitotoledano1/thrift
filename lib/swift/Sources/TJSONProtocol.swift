@@ -309,7 +309,7 @@ public class TJSONProtocol: TProtocol, TKeyReadingProtocol {
     func readJsonNumericChars() throws -> String {
         var str = ""
         while(true) {
-            // TODO: Workaround for primitive types with TJSONProtocol: think - how to rewrite into more easy from without exception
+            // A number outside of an array or an object ends with the data.
             do {
                 let ch: UInt8 = try reader.peek()
                 if (!ch.isJsonNumeric()) {

@@ -254,7 +254,7 @@ of a set, while other languages may keep both.
 - [x] Async clients
 - [x] Documentation Generation - Generator will transplant IDL docs to Swift code for easy lookup in Xcode
 - [x] Default Values
-- [ ] no_strict mode - TODO
+- [ ] no_strict mode
 - [x] Namespacing - One module for each namespace, with the option `namespaced`
 
 ## Breaking Changes
