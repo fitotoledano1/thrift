@@ -157,7 +157,6 @@ public:
   void generate_swift_struct_writer(ostream& out, t_struct* tstruct, bool is_private);
   void generate_swift_struct_default(ostream& out, t_struct* tstruct);
 
-
   void generate_swift_struct_printable_extension(ostream& out, t_struct* tstruct);
   void generate_swift_union_reader(ostream& out, t_struct* tstruct);
 
@@ -290,8 +289,8 @@ public:
    * in Order.thrift, or a struct of the C library. Then it finds nothing with the module in front.
    */
   bool type_hides_module(const string& module) {
-    static const std::set<string> c_structs = {"entry", "group", "linger", "option", "passwd",
-                                               "stat", "timezone", "tm", "user"};
+    static const std::set<string> c_structs
+        = {"entry", "group", "linger", "option", "passwd", "stat", "timezone", "tm", "user"};
     return declared_types_.count(module) != 0 || c_structs.count(module) != 0;
   }
 
@@ -840,9 +839,22 @@ string t_swift_generator::enum_case_name(t_enum* tenum, t_enum_value* tenum_case
  */
 string t_swift_generator::const_name(t_const* tconst) {
   // The types that generated code uses
-  static const std::set<string> library_types
-      = {"Bool", "Data", "Double", "Error", "Foundation", "Hashable", "Hasher", "Int16", "Int32",
-         "Int64", "Int8", "String", "Swift", "Thrift", "UUID", "Void"};
+  static const std::set<string> library_types = {"Bool",
+                                                 "Data",
+                                                 "Double",
+                                                 "Error",
+                                                 "Foundation",
+                                                 "Hashable",
+                                                 "Hasher",
+                                                 "Int16",
+                                                 "Int32",
+                                                 "Int64",
+                                                 "Int8",
+                                                 "String",
+                                                 "Swift",
+                                                 "Thrift",
+                                                 "UUID",
+                                                 "Void"};
   std::set<string> types = module_types_;
   types.insert(library_types.begin(), library_types.end());
 
@@ -878,14 +890,18 @@ void t_swift_generator::generate_consts(vector<t_const*> consts) {
       render_const_value(value, type, (*c_iter)->get_value());
     } catch (const string& error) {
       // Other languages have such a value, a struct without a required field for example.
-      pwarning(1, "Swift does not get the constant %s. %s\n", (*c_iter)->get_name().c_str(),
+      pwarning(1,
+               "Swift does not get the constant %s. %s\n",
+               (*c_iter)->get_name().c_str(),
                error.c_str());
       const_interface << "// Without the constant " << (*c_iter)->get_name() << ". " << error
-                      << '\n' << '\n';
+                      << '\n'
+                      << '\n';
       continue;
     }
     const_interface << "public let " << const_name(*c_iter) << " : " << type_name(type) << " = "
-                    << value.str() << '\n' << '\n';
+                    << value.str() << '\n'
+                    << '\n';
   }
 
   // this gets spit into the header file in ::close_generator
@@ -1294,7 +1310,8 @@ void t_swift_generator::generate_swift_struct_thrift_extension(ostream& out,
     for (t_field* member : tstruct->get_members()) {
       if (hides_union_type(member, tstruct)) {
         indent(out) << "fileprivate typealias " << hidden_type_alias(member, tstruct) << " = "
-                    << type_name(member->get_type()) << '\n' << '\n';
+                    << type_name(member->get_type()) << '\n'
+                    << '\n';
       }
     }
   }
@@ -1427,8 +1444,8 @@ void t_swift_generator::generate_swift_union_reader(ostream& out, t_struct* tstr
     // does not find a case like Type after the name of the union either.
     string payload_type = type_name((*f_iter)->get_type(), false, false);
     string member = (*f_iter)->get_name();
-    bool implicit = type_shadowed_by_member(tstruct->get_name(), tstruct)
-                    || needs_implicit_type(*f_iter);
+    bool implicit
+        = type_shadowed_by_member(tstruct->get_name(), tstruct) || needs_implicit_type(*f_iter);
     bool is_union = type->is_struct() && ((t_struct*)type)->is_union();
     if (is_union) {
       out << padding << "if let val = try "
@@ -1509,8 +1526,8 @@ void t_swift_generator::generate_swift_struct_writer(ostream& out,
   for (t_field* tfield : members) {
     string value = "val";
     if (is_union) {
-      indent(out) << "case ." << maybe_escape_identifier(tfield->get_name()) << "(let val):"
-                  << '\n';
+      indent(out) << "case ." << maybe_escape_identifier(tfield->get_name())
+                  << "(let val):" << '\n';
       indent_up();
     } else if (field_is_optional(tfield)) {
       indent(out) << "if let val = " << member("self", tfield);
@@ -1519,8 +1536,8 @@ void t_swift_generator::generate_swift_struct_writer(ostream& out,
       value = member("self", tfield);
     }
     indent(out) << "try proto.writeFieldValue(" << value << ", name: \"" << tfield->get_name()
-                << "\", type: " << type_to_enum(tfield->get_type()) << ", id: "
-                << tfield->get_key() << ")" << '\n';
+                << "\", type: " << type_to_enum(tfield->get_type()) << ", id: " << tfield->get_key()
+                << ")" << '\n';
     if (is_union) {
       indent_down();
     } else if (field_is_optional(tfield)) {
@@ -1928,8 +1945,8 @@ void t_swift_generator::generate_swift_struct_printable_extension(ostream& out, 
   } else {
     out << "(\"" << '\n';
     for (f_iter = fields.begin(); f_iter != fields.end();) {
-      indent(out) << "desc += \"" << (*f_iter)->get_name()
-                  << "=\\(self." << property_name(*f_iter) << ")";
+      indent(out) << "desc += \"" << (*f_iter)->get_name() << "=\\(self." << property_name(*f_iter)
+                  << ")";
       if (++f_iter != fields.end()) {
         out << ", ";
       }
@@ -2190,9 +2207,9 @@ void t_swift_generator::generate_swift_service_client(ostream& out, t_service* t
  */
 void t_swift_generator::generate_swift_service_client_async(ostream& out, t_service* tservice) {
   if (!gen_cocoa_) {
-    indent(out) << "open class " << tservice->get_name()
-                << "AsyncClient<" << generic_name("Protocol") << ": TProtocol, "
-                << generic_name("Factory") << ": TAsyncTransportFactory>";// : "
+    indent(out) << "open class " << tservice->get_name() << "AsyncClient<"
+                << generic_name("Protocol") << ": TProtocol, " << generic_name("Factory")
+                << ": TAsyncTransportFactory>"; // : "
 
     // Inherit from ParentClient
     t_service* parent = tservice->get_extends();
@@ -3009,7 +3026,10 @@ void t_swift_generator::generate_swift_service_server_implementation(ostream& ou
     block_open(out);
     out << indent() << "let ex = TApplicationError(error: .unknownMethod(methodName: messageName))"
         << '\n'
-        << indent() << "try outProtocol.writeException(messageName: messageName, sequenceID: sequenceID, ex: ex)" << '\n'
+        << indent()
+        << "try outProtocol.writeException(messageName: messageName, sequenceID: sequenceID, ex: "
+           "ex)"
+        << '\n'
         << indent() << "try outProtocol.transport.flush()" << '\n';
     block_close(out);
   } else {
