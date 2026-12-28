@@ -299,6 +299,8 @@ For programs:
 - A field that the data leaves out has its default value unless it is `required`, see
   [Default values](#default-values). It used to be `nil` if it was `optional`, and otherwise the
   struct could not be read.
+- A field that is neither `optional` nor `required` is an Optional if its struct contains itself
+  through it, see [Recursive types](#recursive-types). Nobody could construct such a struct before.
 - A server calls the handler of a one-way function. It used to ignore the call.
 - A client throws a `TApplicationError` if a reply does not belong to its call.
 - `TSocketTransport` closes the connection when a read or a write fails. Its `write(data:)` can
