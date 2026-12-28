@@ -581,6 +581,22 @@ class TSocketServerTests: XCTestCase {
     XCTAssertTrue(errors.contains("Error processing request"), errors)
   }
 
+  func testDoesNotReportAClientThatLeavesBeforeItsAnswer() throws {
+    let (_, port) = try startServer()
+    let output = try standardOutput {
+      run {
+        for _ in 0..<20 {
+          let client = try Client(port: port)
+          try client.send("echo", "a")
+          client.transport.close()
+        }
+        // The server finds out when it answers.
+        usleep(300_000)
+      }
+    }
+    XCTAssertFalse(output.contains("Error processing request"), output)
+  }
+
   func testClosesTheConnectionAfterAnErrorOfTheHandler() throws {
     let (_, port) = try startServer()
     run {

@@ -360,7 +360,9 @@ open class TSocketServer<InProtocol: TProtocol, OutProtocol: TProtocol, Processo
       return false
     }
     var byte: UInt8 = 0
-    return recv(descriptor, &byte, 1, Int32(MSG_PEEK) | Int32(MSG_DONTWAIT)) == 0
+    let count = recv(descriptor, &byte, 1, Int32(MSG_PEEK) | Int32(MSG_DONTWAIT))
+    // A client that leaves before its answer is written resets the connection.
+    return count == 0 || (count < 0 && errno == ECONNRESET)
   }
 
   /// Closes `socket` even if the program still has a reference to it.
