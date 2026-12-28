@@ -47,6 +47,14 @@ targets: [
 ]
 ```
 
+A package with `swift-tools-version:6.0` or later uses the Swift 6 language mode, unless you say
+otherwise. The generated code of a service does not compile in that mode, and neither do some
+constants. So set the Swift 5 mode for the target that has the generated code:
+```swift
+    .target(name: "MyTarget", dependencies: [.product(name: "Thrift", package: "thrift")],
+            swiftSettings: [.swiftLanguageMode(.v5)])
+```
+
 ##### CocoaPods
 Add the following to your Podfile
 ```ruby
