@@ -32,6 +32,9 @@ private final class OnewayHandler: OnewayService {
     if text == "fail" {
       throw HandlerFailure()
     }
+    if text == "transport" {
+      throw TTransportError(error: .notOpen, message: text)
+    }
   }
 
   func notifications() throws -> Int32 {
@@ -102,6 +105,16 @@ final class ProcessorTests: XCTestCase {
 
     XCTAssertEqual(transport.lastReply, Data())
     XCTAssertEqual(try client.notifications(), 1)
+  }
+
+  func testTransportErrorInOnewayHandlerEndsTheConnection() throws {
+    let transport = ProcessorTransport(processor: OnewayServiceProcessor(service: OnewayHandler()))
+    let client = OnewayServiceClient(inoutProtocol: TBinaryProtocol(on: transport))
+
+    // ProcessorTransport passes on what process(on:outProtocol:) throws.
+    XCTAssertThrowsError(try client.notify(text: "transport")) { error in
+      XCTAssertTrue(error is TTransportError, "\(error)")
+    }
   }
 
   func testUnknownFunctionIsAnsweredUnlessTheCallIsOneway() throws {
