@@ -172,8 +172,9 @@ public extension TProtocol {
     nonmutating set { }
   }
 
-  /// Generated code calls this before it reads a struct, and `decrementRecursionDepth()` when it
-  /// has read the struct or when an error ends the read. `TStruct.write(to:)` does the same.
+  /// Generated code calls this before it reads or writes a struct, and `decrementRecursionDepth()`
+  /// when it is done, also after an error. The `write(to:)` that `TStruct` has for older generated
+  /// code does the same.
   func incrementRecursionDepth() throws {
     guard recursionDepth < transport.configuration.recursionLimit else {
       throw TProtocolError(error: .depthLimit, message: "Maximum recursion depth exceeded")
